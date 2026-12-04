@@ -14,7 +14,7 @@ function liveScale() {
 }
 // Max 9 v8: mantenha este arquivo ao lado do dispositivo .amxd.
 inlets = 1;
-outlets = 1;
+outlets = 2;
 var selectedKey = 0, selectedScale = 0, selectedBars = 1;
 var names = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 var scaleNames = ['Menor natural','Maior','Penta menor','Penta maior','Dorico','Frigio','Menor harmonica'];
@@ -81,3 +81,14 @@ function generate() {
  }
 }
 if (typeof module !== 'undefined') module.exports = {makeNotes:makeNotes, scales:scales, lengths:lengths};
+
+// A geracao interna usa as mesmas opcoes do gerador de clipes.
+function internal(v) {
+ if (!Number(v)) { outlet(1,'stop'); status('Reproducao interna desligada.'); return; }
+ try {
+  var active=followLive ? liveScale() : {root:selectedKey,degrees:scales[selectedScale]};
+  var count=lengths[selectedBars];
+  outlet(1,'pattern',JSON.stringify({length:count*4,notes:makeNotes(active.root,selectedScale,count,Math.random,active.degrees)}));
+  status('Interno ligado: use o play do Live.');
+ } catch(e) { outlet(1,'stop'); status('Falha no modo interno. Veja o Max Console.'); post('[Mono 101 interno] '+e+'\n'); }
+}

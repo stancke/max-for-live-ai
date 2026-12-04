@@ -12,7 +12,7 @@ function liveScale() {
  var label = song.get('scale_name');
  return {root:rootValue, degrees:intervals, name:Array.isArray(label) ? label.join(' ') : String(label)};
 }
-inlets = 1; outlets = 1;
+inlets = 1; outlets = 2;
 var selectedKey = 0, selectedScale = 0, selectedBars = 1, selectedRate = 1;
 var names = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 var scales = [[0,2,3,5,7,8,10],[0,2,4,5,7,9,11],[0,3,5,7,10],[0,2,4,7,9],[0,2,3,5,7,9,10],[0,1,3,5,7,8,10],[0,2,3,5,7,8,11]];
@@ -71,3 +71,14 @@ function generate() {
  } catch(e) {status('Erro. Consulte o Max Console.');post('[Acid clip] '+e+'\n');}
 }
 if(typeof module!=='undefined') module.exports={makeNotes:makeNotes,scales:scales,divisions:divisions,lengths:lengths};
+
+// Reproduz em memoria a mesma geracao usada pelo clipe.
+function internal(v) {
+ if (!Number(v)) { outlet(1,'stop'); status('Reproducao interna desligada.'); return; }
+ try {
+  var active=followLive ? liveScale() : {root:selectedKey,degrees:scales[selectedScale]};
+  var count=lengths[selectedBars];
+  outlet(1,'pattern',JSON.stringify({length:count*4,notes:makeNotes(active.root,selectedScale,count,selectedRate,Math.random,active.degrees)}));
+  status('Interno ligado: use o play do Live.');
+ } catch(e) { outlet(1,'stop'); status('Falha no modo interno. Veja o Max Console.'); post('[Acid interno] '+e+'\n'); }
+}

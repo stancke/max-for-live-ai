@@ -1,5 +1,5 @@
 // Max 9 v8 runtime. Mantenha este arquivo junto do .amxd.
-inlets=1; outlets=1;
+inlets=1; outlets=2;
 var styleNames=['Offbeat','Offbeat Groove','Offbeat Octave','Rolling','Rolling Triplet','Rolling Groove','Running'];
 var keyNames=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 var scaleNames=['Menor natural','Maior','Penta menor','Penta maior','Dorico','Frigio','Menor harmonica'];
@@ -66,3 +66,10 @@ function generate(){
  }catch(e){status('Falha. Consulte o Max Console.');post('[Bassline] '+e+'\n');}
 }
 if(typeof module!=='undefined')module.exports={makeNotes:makeNotes,scales:scales,lengths:lengths,styleNames:styleNames};
+
+function internal(v) {
+ if (!Number(v)) { outlet(1, 'stop'); status('Reproducao interna desligada.'); return; }
+ try { var pattern=internalPattern(); outlet(1, 'pattern', JSON.stringify(pattern)); status('Interno ligado: use o play do Live.'); }
+ catch(e) { outlet(1, 'stop'); status('Falha no modo interno. Veja o Max Console.'); post('[Interno] '+e+'\n'); }
+}
+function internalPattern() { var active=followLive?liveScale():{root:selectedKey,degrees:scales[selectedScale]}; var count=lengths[selectedBars]; return {length:count*4,notes:makeNotes(selectedStyle,active.root,active.degrees,count,Math.random)}; }

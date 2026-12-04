@@ -1,0 +1,243 @@
+// Stereo audio, mode, rise (four-bar cycles), intensity, tempo (BPM), quarter notes/bar,
+// host quarter-note phase, host playing.
+delayQuarters(index) {
+    // 1/16, 1/8, dotted 1/8, 1/4, dotted 1/4, 1/2.
+    return index == 0 ? 0.25 : (index <= 3 ? 0.25 * (index + 1) : 0.5 * (index - 1));
+}
+
+highPassSection(sampleValue, g, damping) {
+    History integratorOne(0), integratorTwo(0);
+    band = (integratorOne + g * (sampleValue - integratorTwo)) / (1 + g * (g + damping));
+    low = integratorTwo + g * band;
+    integratorOne = 2 * band - integratorOne;
+    integratorTwo = 2 * low - integratorTwo;
+    return sampleValue - damping * band - low;
+}
+
+Param bass_cut(250, min=200, max=800);
+Param neblina_reverb(80, min=0, max=100);
+Param neblina_delay(26, min=0, max=100);
+Param neblina_tempo(2, min=0, max=5);
+Param neblina_decay(16, min=1, max=20);
+Param espiral_mix(82, min=0, max=100);
+Param espiral_tempo(3, min=0, max=5);
+Param espiral_feedback(94, min=0, max=96);
+Param espiral_corte(260, min=180, max=1600);
+Param vacuo_mix(100, min=0, max=100);
+Param vacuo_corte(6400, min=500, max=10000);
+Param trava_mix(100, min=0, max=100);
+Param trava_divisao(4, min=0, max=4);
+Param trava_duracao(58, min=25, max=100);
+Param trava_reverso(1, min=0, max=1);
+Param pane_mix(100, min=0, max=100);
+Param pane_densidade(100, min=0, max=100);
+Param pane_cortes(1, min=0, max=1);
+Param pane_reverso(1, min=0, max=1);
+
+History previousMode(0), progress(0), depth(0.75), internalPhase(0), previousPhase(0);
+History mistMix(0), spiralMix(0), filterMix(0), stutterMix(0), glitchMix(0);
+History bassEngage(0), bassCutSmooth(250);
+History mistAge(0), spiralAge(0);
+History dampMistL(0), dampMistR(0), dampSpiralL(0), dampSpiralR(0);
+History spiralBassL1(0), spiralBassR1(0), spiralBassL2(0), spiralBassR2(0);
+History roomA(0), roomB(0), roomC(0), roomD(0);
+History highpassL1(0), highpassR1(0), highpassL2(0), highpassR2(0);
+History writeHead(0), recorded(0), captureStart(0), captureLength(1), division(1);
+History glitchSlice(-1), glitchAction(0);
+Delay mistL(1048576), mistR(1048576), spiralL(1048576), spiralR(1048576);
+Delay roomDelayA(32768), roomDelayB(32768), roomDelayC(32768), roomDelayD(32768);
+Delay recentL(262144), recentR(262144);
+Data capture(1048576, 2);
+
+left = in1;
+right = in2;
+mode = in3;
+bars = 4 * clamp(floor(in4 + 0.5), 1, 8);
+tempo = in6 >= 20 && in6 <= 999 ? in6 : 120;
+samplesPerQuarter = samplerate * 60 / tempo;
+beatSamples = clamp(samplesPerQuarter, 1, 1048574);
+quartersPerBar = in7 > 0 ? in7 : 4;
+started = mode != previousMode;
+previousMode = mode;
+// Count musical time from the press using the Live Set's BPM and meter.
+step = 1 / (samplesPerQuarter * quartersPerBar * bars);
+rise = mode == 0 || started ? 0 : min(1, progress + step);
+progress = rise;
+depth = mix(depth, clamp(in5, 0, 1), min(1, 1 / (0.005 * samplerate)));
+amount = rise * depth;
+
+localPhase = wrap(internalPhase + 1 / beatSamples, 0, 1);
+phase = in9 > 0 ? in8 : localPhase;
+beatEdge = phase < previousPhase - 0.5;
+previousPhase = phase;
+internalPhase = phase;
+
+// Keep each branch audible for at most 10 ms on release. The dry signal
+// remains continuous, including when switching directly between modes.
+fade = 1 / max(1, 0.010 * samplerate);
+bassWet = clamp(bassEngage + (mode == 0 ? -fade : fade), 0, 1);
+bassEngage = bassWet;
+bassCutSmooth = mix(bassCutSmooth, bass_cut, fade);
+mist = mode == 1 ? amount : max(0, mistMix - fade);
+spiral = mode == 2 ? amount : max(0, spiralMix - fade);
+filter = mode == 3 ? amount : max(0, filterMix - fade);
+chopAmount = depth * sqrt(rise);
+stutter = mode == 4 ? chopAmount : max(0, stutterMix - fade);
+glitch = mode == 5 ? chopAmount : max(0, glitchMix - fade);
+mistMix = mist;
+spiralMix = spiral;
+filterMix = filter;
+stutterMix = stutter;
+glitchMix = glitch;
+
+// Neblina: tempo-synced ping-pong plus a damped four-line reverb.
+// Age guards discard content from previous presses without clearing buffers.
+mistOn = mode == 1;
+mistTime = clamp(samplesPerQuarter * delayQuarters(neblina_tempo), 1, 1048574);
+mistElapsed = mistOn && started ? 0 : min(1048576, mistAge + 1);
+mistAge = mistElapsed;
+echoMistL = mistL.read(mistTime) * (mistElapsed >= ceil(mistTime));
+echoMistR = mistR.read(mistTime) * (mistElapsed >= ceil(mistTime));
+dampMistL = mistElapsed == 0 ? 0 : mix(dampMistL, echoMistL, 0.25);
+dampMistR = mistElapsed == 0 ? 0 : mix(dampMistR, echoMistR, 0.25);
+mistFeedback = 0.20 + 0.35 * mist;
+mistL.write(mistOn * (left * 0.72 + dampMistR * mistFeedback));
+mistR.write(mistOn * (right * 0.32 + dampMistL * mistFeedback));
+
+roomTimeA = min(32766, samplerate * 0.0297);
+roomTimeB = min(32766, samplerate * 0.0371);
+roomTimeC = min(32766, samplerate * 0.0411);
+roomTimeD = min(32766, samplerate * 0.0437);
+revA = roomDelayA.read(roomTimeA) * (mistElapsed >= ceil(roomTimeA));
+revB = roomDelayB.read(roomTimeB) * (mistElapsed >= ceil(roomTimeB));
+revC = roomDelayC.read(roomTimeC) * (mistElapsed >= ceil(roomTimeC));
+revD = roomDelayD.read(roomTimeD) * (mistElapsed >= ceil(roomTimeD));
+roomA = mistElapsed == 0 ? 0 : mix(roomA, revA, 0.30);
+roomB = mistElapsed == 0 ? 0 : mix(roomB, revB, 0.30);
+roomC = mistElapsed == 0 ? 0 : mix(roomC, revC, 0.30);
+roomD = mistElapsed == 0 ? 0 : mix(roomD, revD, 0.30);
+// Set each line's feedback from the same decay time (RT60). The normalized
+// feedback matrix stays below unity as the tail lengthens.
+roomSeconds = mix(min(2.8, neblina_decay * 0.28), neblina_decay, mist);
+roomDecay = -6.907755 / (roomSeconds * samplerate);
+roomGainA = 0.5 * exp(roomDecay * roomTimeA);
+roomGainB = 0.5 * exp(roomDecay * roomTimeB);
+roomGainC = 0.5 * exp(roomDecay * roomTimeC);
+roomGainD = 0.5 * exp(roomDecay * roomTimeD);
+roomDelayA.write(mistOn * (0.26 * left + roomGainA * (roomA + roomB + roomC + roomD)));
+roomDelayB.write(mistOn * (0.26 * right + roomGainB * (roomA - roomB + roomC - roomD)));
+roomDelayC.write(mistOn * (0.24 * left + roomGainC * (roomA + roomB - roomC - roomD)));
+roomDelayD.write(mistOn * (0.24 * right + roomGainD * (roomA - roomB - roomC + roomD)));
+reverbWetL = 0.90 * (revA + revC);
+reverbWetR = 0.90 * (revB + revD);
+
+// Espiral: high-pass the echo input and feedback loop independently of
+// the common output filter, then mix the echoes in parallel.
+spiralOn = mode == 2;
+spiralElapsed = spiralOn && started ? 0 : min(1048576, spiralAge + 1);
+spiralAge = spiralElapsed;
+spiralInputCoeff = 1 - exp(-twopi * espiral_corte / samplerate);
+spiralBassL1 = mix(spiralBassL1, left, spiralInputCoeff);
+spiralBassR1 = mix(spiralBassR1, right, spiralInputCoeff);
+spiralHighL = left - spiralBassL1;
+spiralHighR = right - spiralBassR1;
+spiralBassL2 = mix(spiralBassL2, spiralHighL, spiralInputCoeff);
+spiralBassR2 = mix(spiralBassR2, spiralHighR, spiralInputCoeff);
+spiralInputL = spiralHighL - spiralBassL2;
+spiralInputR = spiralHighR - spiralBassR2;
+spiralTime = clamp(samplesPerQuarter * delayQuarters(espiral_tempo), 1, 1048574);
+echoL = spiralL.read(spiralTime) * (spiralElapsed >= ceil(spiralTime));
+echoR = spiralR.read(spiralTime) * (spiralElapsed >= ceil(spiralTime));
+spiralCutoff = min(samplerate * 0.4, espiral_corte * pow(2.6, spiral));
+spiralCoeff = 1 - exp(-twopi * spiralCutoff / samplerate);
+dampSpiralL = spiralElapsed == 0 ? 0 : mix(dampSpiralL, echoL, spiralCoeff);
+dampSpiralR = spiralElapsed == 0 ? 0 : mix(dampSpiralR, echoR, spiralCoeff);
+spiralRepeatL = echoL - dampSpiralL;
+spiralRepeatR = echoR - dampSpiralR;
+feedback = espiral_feedback * 0.01 * (0.46 + 0.54 * sqrt(spiral));
+spiralL.write(spiralOn * (spiralInputL + tanh(spiralRepeatR) * feedback));
+spiralR.write(spiralOn * (spiralInputR + tanh(spiralRepeatL) * feedback));
+spiralWetL = tanh(1.4 * spiralRepeatL);
+spiralWetR = tanh(1.4 * spiralRepeatR);
+
+// Vácuo: two cascaded high-pass stages with a logarithmic cutoff sweep.
+cutoff = bassCutSmooth * pow(max(bassCutSmooth, vacuo_corte) / bassCutSmooth, filter);
+filterCoeff = 1 - exp(-twopi * min(cutoff, samplerate * 0.4) / samplerate);
+highpassL1 = mix(highpassL1, left, filterCoeff);
+highpassR1 = mix(highpassR1, right, filterCoeff);
+highpassL2 = mix(highpassL2, left - highpassL1, filterCoeff);
+highpassR2 = mix(highpassR2, right - highpassR1, filterCoeff);
+filterWetL = left - highpassL1 - highpassL2;
+filterWetR = right - highpassR1 - highpassR2;
+
+// Trava: keep the latest beat in a stereo ring, then freeze its write head.
+// Latch each smaller subdivision at a quarter-note edge to preserve the grid.
+if (mode == 4 && started) {
+    captureLength = max(1, min(floor(beatSamples), recorded));
+    captureStart = wrap(writeHead - captureLength, 0, 1048576);
+    division = 1;
+} else if (mode == 4 && beatEdge) {
+    division = pow(2, min(trava_divisao, floor(rise * (trava_divisao + 1))));
+}
+if (mode != 4 && stutter == 0) {
+    poke(capture, left, writeHead, 0);
+    poke(capture, right, writeHead, 1);
+    writeHead = wrap(writeHead + 1, 0, 1048576);
+    recorded = min(1048575, recorded + 1);
+}
+repeatStep = phase * division;
+repeatPhase = wrap(repeatStep, 0, 1);
+reverseRepeat = trava_reverso > 0 && division >= 8 && mod(floor(repeatStep), 2) == 1;
+playbackPhase = reverseRepeat ? 1 - repeatPhase : repeatPhase;
+repeatLength = max(1, floor(captureLength / division));
+repeatIndex = wrap(captureStart + min(repeatLength - 1, floor(playbackPhase * repeatLength)), 0, 1048576);
+duty = mix(1, trava_duracao * 0.01, min(1, stutter * 2));
+repeatFade = clamp(min(repeatPhase, duty - repeatPhase) * beatSamples / (division * 0.002 * samplerate), 0, 1);
+stutterWetL = peek(capture, repeatIndex, 0) * repeatFade;
+stutterWetR = peek(capture, repeatIndex, 1) * repeatFade;
+
+// Pane: progressively enable repeated, muted and reversed 64th-note slices.
+slice = floor(phase * 16);
+slicePhase = wrap(phase * 16, 0, 1);
+if (mode == 5 && (slice != glitchSlice || started)) {
+    density = rise * pane_densidade * 0.01;
+    repeatSlice = (slice == 3 || slice == 4) && density > 0.06;
+    repeatSlice = repeatSlice || ((slice == 9 || slice == 10) && density > 0.32);
+    muteSlice = (slice == 7 || slice == 15) && density > 0.18;
+    muteSlice = muteSlice || ((slice == 5 || slice == 13) && density > 0.56);
+    reverseSlice = (slice == 6 || slice == 14) && density > 0.44;
+    reverseSlice = reverseSlice || ((slice == 1 || slice == 11) && density > 0.72);
+    glitchAction = reverseSlice && pane_reverso > 0 ? 3 : (muteSlice && pane_cortes > 0 ? 2 : (repeatSlice ? 1 : 0));
+}
+glitchSlice = slice;
+sliceSamples = beatSamples / 16;
+sliceFade = min(1, min(slicePhase, 1 - slicePhase) * sliceSamples / (0.0015 * samplerate));
+offset = glitchAction == 3 ? 1 + sliceSamples * (1 + 2 * slicePhase) : sliceSamples * (2 - mod(slice, 2));
+reorderedL = recentL.read(offset);
+reorderedR = recentR.read(offset);
+recentL.write(left);
+recentR.write(right);
+glitchWetL = mix(left, glitchAction == 2 ? 0 : reorderedL, sliceFade * (glitchAction != 0));
+glitchWetR = mix(right, glitchAction == 2 ? 0 : reorderedR, sliceFade * (glitchAction != 0));
+
+// Independent wet gains share the dry path. Espiral's echo stays parallel.
+reverbMix = mist * neblina_reverb * 0.01;
+delayMix = mist * neblina_delay * 0.01;
+echoMix = spiral * espiral_mix * 0.01;
+vacuumMix = filter * vacuo_mix * 0.01;
+repeatMix = stutter * trava_mix * 0.01;
+paneMix = glitch * pane_mix * 0.01;
+total = reverbMix + delayMix + vacuumMix + repeatMix + paneMix;
+dry = max(0, 1 - total);
+normalization = max(1, total);
+mixedL = (dry * left + reverbMix * reverbWetL + delayMix * echoMistL + echoMix * spiralWetL + vacuumMix * filterWetL + repeatMix * stutterWetL + paneMix * glitchWetL) / normalization;
+mixedR = (dry * right + reverbMix * reverbWetR + delayMix * echoMistR + echoMix * spiralWetR + vacuumMix * filterWetR + repeatMix * stutterWetR + paneMix * glitchWetR) / normalization;
+
+// Fourth-order Butterworth high-pass on the whole output, including dry.
+// Both stages run continuously so engaging and releasing are click-free.
+g = tan(pi * min(bassCutSmooth, samplerate * 0.4) / samplerate);
+cutL = highPassSection(highPassSection(mixedL, g, 1.847759), g, 0.765367);
+cutR = highPassSection(highPassSection(mixedR, g, 1.847759), g, 0.765367);
+out1 = mix(mixedL, cutL, bassWet);
+out2 = mix(mixedR, cutR, bassWet);
+out3 = rise;

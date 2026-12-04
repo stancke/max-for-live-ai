@@ -1,6 +1,6 @@
 // Max 9 v8 runtime. Keep this file beside M4L Drum Generator.amxd.
 inlets = 1;
-outlets = 1;
+outlets = 2;
 var selectedStyle = 0;
 var selectedBars = 2;
 var barLengths = [1, 2, 4, 8, 16];
@@ -252,3 +252,10 @@ function generate() {
   } catch (e) { status('Falha ao gerar. Veja o Max Console.'); post('[Drum Generator] ' + e + '\n'); }
 }
 if (typeof module !== 'undefined') module.exports = { makeNotes: makeNotes, styles: styles, barLengths: barLengths };
+
+function internal(v) {
+ if (!Number(v)) { outlet(1, 'stop'); status('Reproducao interna desligada.'); return; }
+ try { var pattern=internalPattern(); outlet(1, 'pattern', JSON.stringify(pattern)); status('Interno ligado: use o play do Live.'); }
+ catch(e) { outlet(1, 'stop'); status('Falha no modo interno. Veja o Max Console.'); post('[Interno] '+e+'\n'); }
+}
+function internalPattern() { var count=barLengths[selectedBars]; return {length:count*4, notes:makeNotes(selectedStyle,count,Math.random)}; }

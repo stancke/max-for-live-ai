@@ -12,7 +12,7 @@ function liveScale() {
  var label = song.get('scale_name');
  return {root:rootValue, degrees:intervals, name:Array.isArray(label) ? label.join(' ') : String(label)};
 }
-inlets=1; outlets=1;
+inlets=1; outlets=2;
 var root=0, mode=0;
 var names=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 var scales=[[0,2,4,5,7,9,11],[0,2,3,5,7,8,10],[0,2,4,7,9],[0,3,5,7,10]];
@@ -60,3 +60,10 @@ function generate(){try{
  status('Criado: '+names[active.root]+' '+active.name+' - 4 acordes.');
  }catch(e){status('Falha ao gerar. Veja o Max Console.');post('[Harmonia] '+e+'\n');}}
 if(typeof module!=='undefined') module.exports={makeNotes:makeNotes,scales:scales};
+
+function internal(v) {
+ if (!Number(v)) { outlet(1, 'stop'); status('Reproducao interna desligada.'); return; }
+ try { var pattern=internalPattern(); outlet(1, 'pattern', JSON.stringify(pattern)); status('Interno ligado: use o play do Live.'); }
+ catch(e) { outlet(1, 'stop'); status('Falha no modo interno. Veja o Max Console.'); post('[Interno] '+e+'\n'); }
+}
+function internalPattern() { var active=followLive?liveScale():{root:root,degrees:scales[mode]}; return {length:16,notes:makeNotes(active.root,mode,Math.random,active.degrees)}; }

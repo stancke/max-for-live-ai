@@ -1,0 +1,11 @@
+# M4L MuseScore MIDI e visualizador
+
+Efeito MIDI para Live com Max 9 e Node for Max. Instale o MuseScore Studio 4 para importar `.mscz`, `.mscx`, `.musicxml`, `.xml`, `.mxl` ou `.mid`. O executavel e procurado nos caminhos usuais; para outro local, defina `MUSESCORE_PATH` com o caminho completo e reinicie o Live.
+
+Mantenha juntos os arquivos `.amxd`, `m4l-musescore-node.js`, `m4l-musescore-runtime.js`, `m4l-musescore-viewer.html`, `opensheetmusicdisplay.min.js` e `opensheetmusicdisplay-LICENSE.txt`. O device nao esta congelado. Carregue-o em uma faixa MIDI, selecione a faixa de destino, clique em IMPORTAR PARTITURA e escolha o arquivo. O primeiro slot vazio dessa faixa na Session View recebe o clipe; se nenhum estiver vazio nada e sobrescrito. A faixa de destino e capturada quando o botao e acionado. Um instrumento na faixa e necessario para ouvir as notas.
+
+Clique em VER PARTITURA para abrir uma janela separada. Use os botoes de zoom, a rolagem e a opcao Acompanhar. Inicie o clipe criado na Session View: um cursor vertical percorre as posicoes da notacao conforme a posicao de reproducao do clipe. O acompanhamento pertence ao ultimo clipe criado por essa instancia do device; importar outra partitura substitui a visualizacao. A partitura e o vinculo nao sao restaurados ao reabrir o Set: importe novamente. O display funciona localmente, por um servidor temporario no proprio computador.
+
+Todas as partes e canais sao combinados em um unico clipe, sem preservar canais MIDI separados. Notas, duracoes, posicoes e velocidades sao importadas; mudancas de andamento e compasso, instrumentos, automacoes e outros eventos nao sao transferidos ao Set. O andamento do Live controla a reproducao. O MuseScore interpreta repeticoes e articulacoes durante a exportacao MIDI; repeticoes complexas, ornamentos, swing, notas de graca e edicoes manuais do clipe podem causar divergencias entre o som e o cursor. O cursor indica posicoes musicais, nao destaca cada nota individualmente. Em caso de falha apos a criacao, a interface informa o slot que pode conter um clipe parcial.
+
+Para desenvolver: `node build.js m4l-musescore-midi`, `node tools/test-musescore-midi.js` e `node tools/validate.js`. Os testes simulam o Live; nao substituem a validacao real no Live/Max. A notacao usa OpenSheetMusicDisplay, distribuido sob a licenca incluida.

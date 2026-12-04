@@ -14,10 +14,28 @@ function build() {
  p.comment('Usa o primeiro slot vazio da faixa.', {rect:[8,112,344,16]});
  const status=p.add({maxclass:'live.comment',text:'Pronto: primeiro slot vazio da faixa.',numinlets:1,numoutlets:0,patching_rect:[8,137,344,18],presentation:1,presentation_rect:[8,137,344,18]});
  const input=p.midiIn([400,20,50,20]), output=p.midiOut([400,50,50,20]); p.connect(input,0,output,0);
- const js=p.obj('v8 m4l-harmonia-runtime.js',{inlets:1,outlets:1,outlettype:[''],rect:[580,210,200,20]});
+ const js=p.obj('v8 m4l-harmonia-runtime.js',{inlets:1,outlets:2,outlettype:['',''],rect:[580,210,200,20]});
  const k=p.obj('prepend key',{rect:[420,90,80,20]}), s=p.obj('prepend scale',{rect:[510,90,80,20]}), d=p.obj('deferlow',{rect:[420,130,60,20]}), msg=p.message('generate',{rect:[500,130,70,20]}), init=p.message('bang',{rect:[650,50,50,20]}), dev=p.thisDevice([650,20,80,20]);
  p.connect(key,0,k,0);p.connect(k,0,js,0);p.connect(scale,0,s,0);p.connect(s,0,js,0);p.connect(button,0,d,0);p.connect(d,0,msg,0);p.connect(msg,0,js,0);p.connect(dev,0,init,0);p.connect(init,0,key,0);p.connect(init,0,scale,0);p.connect(js,0,status,0);
  p.connect(dev,0,syncInit,0);p.connect(syncInit,0,sync,0);p.connect(sync,0,syncMsg,0);p.connect(syncMsg,0,js,0);
+
+  p.comment('INTERNO', {rect:[210,84,75,16]});
+  const internal=p.toggle({name:'Reproducao Interna',shortname:'Interno',rect:[185,82,20,20]});
+  const randomize=p.textButton({name:'Gerar Padrao Interno',shortname:'Gerar',text:'GERAR',rect:[295,80,95,24]});
+  const enableInternal=p.message('1',{rect:[850,270,35,20]});
+  const groupReceive=p.obj('receive m4l-generator-group-v1',{inlets:0,outlets:1,outlettype:[''],rect:[1900,20,190,20]});
+  const groupDefer=p.obj('deferlow',{rect:[1900,50,65,20]});
+  const groupCheck=p.obj('v8 m4l-group-receiver.js',{inlets:1,outlets:1,outlettype:['bang'],rect:[1900,80,180,20]});
+  p.connect(groupReceive,0,groupDefer,0);p.connect(groupDefer,0,groupCheck,0);p.connect(groupCheck,0,enableInternal,0);
+  p.connect(randomize,0,enableInternal,0); p.connect(enableInternal,0,internal,0);
+  const internalPrep=p.obj('prepend internal',{rect:[850,300,110,20]});
+  const internalDefer=p.obj('deferlow',{rect:[850,330,65,20]});
+  const player=p.obj('v8 m4l-internal-player.js',{inlets:1,outlets:1,outlettype:['int'],rect:[850,390,180,20]});
+  const clock=p.obj('qmetro 2',{rect:[1040,330,70,20]});
+  const pushInternal=p.message('outputvalue',{rect:[1040,300,80,20]});
+  p.connect(internal,0,internalPrep,0); p.connect(internalPrep,0,internalDefer,0); p.connect(internalDefer,0,js,0);
+  p.connect(internal,0,clock,0); p.connect(clock,0,player,0); p.connect(js,1,player,0); p.connect(player,0,output,0);
+  p.connect(dev,0,pushInternal,0); p.connect(pushInternal,0,internal,0);
  return p.finish();
 }
-module.exports={slug:'m4l-harmonia',name:'M4L Harmonia',type:'midi_effect',width:460,dependencies:['src/m4l-harmonia-runtime.js'],build};
+module.exports={slug:'m4l-harmonia',name:'M4L Harmonia',type:'midi_effect',width:460,dependencies: ['src/m4l-harmonia-runtime.js', 'src/m4l-internal-player.js', 'src/m4l-group-receiver.js'],build};

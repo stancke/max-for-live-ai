@@ -219,16 +219,25 @@ link(accentSwitch, 0, filterDepth, 1, 'accent -> depth');
 link(accent, 0, filterDepth, 2, 'accent dial -> depth');
 
 // --------------------------------------------------------------- utilidades
-link(rate, 0, at(500, 76), 0, 'rate -> divisor');
+link(rate, 0, at(500, 76), 0, 'rate -> divisao musical');
+assert(stepMetro.text.includes('metro 16n @quantize 16n'));
+for (const [i, div] of ['8n','16n','32n'].entries()) { const msg=at(540+i*150,104); assert(msg.text.includes('interval '+div)); link(at(500,76),i,msg,0,'selecao de divisao'); link(msg,0,stepMetro,0,'divisao -> metro'); }
 link(wave, 0, at(940, 132), 0, 'wave -> +1');
 link(generate, 0, at(1350, 180), 0, 'generate -> deferlow');
 link(at(1350, 180), 0, at(1420, 180), 0, 'deferlow -> generate');
 link(at(1420, 180), 0, at(1350, 210), 0, 'generate -> runtime');
 
+// Caminho do novo gerador ate a voz MIDI do sintetizador.
+link(at(1600, 50), 0, at(1600, 80), 0, 'interno -> deferlow');
+link(at(1600, 80), 0, at(1350, 210), 0, 'deferlow -> runtime');
+link(at(1350, 210), 1, at(1600, 140), 0, 'runtime -> player');
+link(at(1600, 140), 0, at(1600, 170), 0, 'player -> midiparse');
+link(at(1600, 170), 0, at(1000, 180), 0, 'midiparse interno -> voz');
+
 // --------------------------------------------------------------- integridade
 const params = boxes.filter((b) => b.parameter_enable);
-assert.strictEqual(params.length, 19, 'esperava 19 parâmetros');
-assert.strictEqual(new Set(params.map((b) => b.saved_attribute_attributes.valueof.parameter_longname)).size, 19);
+assert.strictEqual(params.length, 21, 'esperava 21 parâmetros');
+assert.strictEqual(new Set(params.map((b) => b.saved_attribute_attributes.valueof.parameter_longname)).size, 21);
 
 const stores = boxes
   .filter((b) => b.maxclass === 'message')

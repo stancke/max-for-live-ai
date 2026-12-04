@@ -11,7 +11,7 @@
  *   - accent (mais brilho e volume) e slide (glide de pitch, sem retrigger do filtro)
  *
  * Fluxo do clock:
- *   metro 50 -> plugsync~ -> tempo -> metro (intervalo de 1/16, 1/8 ou 1/32)
+ *   metro com divisões musicais vinculado ao transporte do Live
  *   transporte do Live -> start/stop do metro + reset do contador
  *
  * Fluxo do passo:
@@ -333,8 +333,8 @@ function build() {
   const clipFollow = p.toggle({ name: 'Follow Live Scale', shortname: 'Live', rect: [490, 74, 20, 20] });
   const followPrep = p.obj('prepend follow', { rect: [1470, 110, 100, 20] });
   p.connect(clipFollow, 0, followPrep, 0);
-  const clipStatus = p.add({ maxclass: 'live.comment', text: 'Usa o primeiro slot vazio da faixa.', numinlets: 1, numoutlets: 0, patching_rect: [365, 105, 195, 50], presentation: 1, presentation_rect: [365, 105, 195, 50] });
-  const clipJs = p.obj('v8 m4l-acid-clip-runtime.js', { inlets: 1, outlets: 1, outlettype: [''], rect: [1350, 210, 180, 20] });
+  const clipStatus = p.add({ maxclass: 'live.comment', text: 'Usa o primeiro slot vazio da faixa.', numinlets: 1, numoutlets: 0, patching_rect: [365, 105, 195, 20], presentation: 1, presentation_rect: [365, 105, 195, 20] });
+  const clipJs = p.obj('v8 m4l-acid-clip-runtime.js', { inlets: 1, outlets: 2, outlettype: ['', ''], rect: [1350, 210, 180, 20] });
   p.connect(followPrep, 0, clipJs, 0);
   const clipDefer = p.obj('deferlow', { rect: [1350, 180, 60, 20] });
   const clipGenerate = p.message('generate', { rect: [1420, 180, 70, 20] });
@@ -348,6 +348,27 @@ function build() {
   p.connect(clipGenerate, 0, clipJs, 0);
   p.connect(clipJs, 0, clipStatus, 0);
 
+  // Reprodutor independente do sequenciador de 16 passos existente.
+  const internal = p.toggle({ name: 'Reproducao Interna', shortname: 'Interno', rect: [465, 138, 20, 20] });
+  p.comment('INTERNO', { rect: [490, 140, 70, 16] });
+  const randomize = p.textButton({ name: 'Gerar Padrao Interno', shortname: 'Gerar', text: 'GERAR', rect: [365, 136, 90, 24] });
+  const enableInternal = p.message('1', { rect: [1600, 20, 35, 20] });
+  const internalPrep = p.obj('prepend internal', { rect: [1600, 50, 110, 20] });
+  const internalDefer = p.obj('deferlow', { rect: [1600, 80, 65, 20] });
+  const player = p.obj('v8 m4l-internal-player.js', { inlets: 1, outlets: 1, outlettype: ['int'], rect: [1600, 140, 180, 20] });
+  const internalClock = p.obj('qmetro 2', { rect: [1740, 80, 70, 20] });
+  const internalParse = p.obj('midiparse', { rect: [1600, 170, 70, 20] });
+  const internalOn = p.obj('sel 1', { rect: [1740, 20, 50, 20] });
+  const midiSource = p.message('0', { rect: [1800, 20, 35, 20] });
+  const groupReceive=p.obj('receive m4l-generator-group-v1',{inlets:0,outlets:1,outlettype:[''],rect:[1900,20,190,20]});
+  const groupDefer=p.obj('deferlow',{rect:[1900,50,65,20]});
+  const groupCheck=p.obj('v8 m4l-group-receiver.js',{inlets:1,outlets:1,outlettype:['bang'],rect:[1900,80,180,20]});
+  p.connect(groupReceive,0,groupDefer,0);p.connect(groupDefer,0,groupCheck,0);p.connect(groupCheck,0,enableInternal,0);
+  p.connect(randomize, 0, enableInternal, 0); p.connect(enableInternal, 0, internal, 0);
+  p.connect(internal, 0, internalPrep, 0); p.connect(internalPrep, 0, internalDefer, 0); p.connect(internalDefer, 0, clipJs, 0);
+  p.connect(internal, 0, internalClock, 0); p.connect(internalClock, 0, player, 0); p.connect(clipJs, 1, player, 0); p.connect(player, 0, internalParse, 0);
+  p.connect(internal, 0, internalOn, 0); p.connect(internalOn, 0, midiSource, 0); p.connect(midiSource, 0, source, 0);
+
   // ------------------------------------------------------------------
   // Clock / sequenciador
   // ------------------------------------------------------------------
@@ -356,13 +377,10 @@ function build() {
   const pollStart = p.message('bang', { rect: [490, 20, 50, 20] });
   const seqStart = p.message('bang', { rect: [550, 20, 50, 20] });
   const plugsync = p.obj('plugsync~', { rect: [420, 48, 70, 20] });
-  const tempoExpr = p.obj('expr 60000.0 / (max(1.0, $f1) * $i2)', {
-    inlets: 2,
-    rect: [500, 48, 140, 20],
-  });
-  const tempoChange = p.obj('change', { rect: [630, 48, 60, 20] });
-  const rateDiv = p.obj('expr 2 * pow(2, $i1)', { inlets: 1, rect: [500, 76, 110, 20] });
-  const stepMetro = p.obj('metro 125', { rect: [420, 104, 60, 20] });
+  // O metro musical do Max for Live segue diretamente o transporte do Live.
+  const rateSelect = p.obj('sel 0 1 2', { inlets: 1, outlets: 4, outlettype: ['bang','bang','bang',''], rect: [500, 76, 110, 20] });
+  const rateMessages = ['8n', '16n', '32n'].map((division, i) => p.message('interval ' + division + ', quantize ' + division, { rect: [540 + i * 150, 104, 145, 20] }));
+  const stepMetro = p.obj('metro 16n @quantize 16n', { rect: [420, 104, 115, 20] });
   const transportChange = p.obj('change', { rect: [420, 132, 60, 20] });
   const transportSel = p.obj('sel 0 1', { rect: [490, 132, 60, 20] });
   const resetMsg = p.message('set 0', { rect: [490, 160, 50, 20] });
@@ -489,6 +507,7 @@ function build() {
   p.connect(thisDevice, 0, pushToggles, 0);
   p.connect(pushToggles, 0, run, 0);
   p.connect(pushToggles, 0, clipFollow, 0);
+  p.connect(pushToggles, 0, internal, 0);
   p.connect(thisDevice, 0, pollStart, 0);
   p.connect(pollStart, 0, pollMetro, 0);
   p.connect(thisDevice, 0, seqStart, 0);
@@ -507,15 +526,12 @@ function build() {
   // Conexões: clock
   // ------------------------------------------------------------------
   p.connect(pollMetro, 0, plugsync, 0);
-  p.connect(plugsync, 5, tempoExpr, 0);
-  p.connect(rate, 0, rateDiv, 0);
-  p.connect(rateDiv, 0, tempoExpr, 1);
-  p.connect(tempoExpr, 0, tempoChange, 0);
-  p.connect(tempoChange, 0, stepMetro, 1);
+  p.connect(rate, 0, rateSelect, 0);
+  rateMessages.forEach((message, i) => { p.connect(rateSelect, i, message, 0); p.connect(message, 0, stepMetro, 0); });
 
   p.connect(plugsync, 0, transportChange, 0);
   p.connect(transportChange, 0, transportSel, 0);
-  // O sequenciador roda livre; o play do Live só realinha o passo 0.
+  // Ao iniciar o transporte, reinicia o pattern; o metro segue o tempo musical do Live.
   p.connect(transportSel, 1, resetMsg, 0);
   p.connect(resetMsg, 0, counter, 0);
 
@@ -536,6 +552,7 @@ function build() {
   // ------------------------------------------------------------------
   p.connect(midiin, 0, midiparse, 0);
   p.connect(midiparse, 0, midiOrder, 0);
+  p.connect(internalParse, 0, midiOrder, 0);
   p.connect(midiOrder, 1, unpackMidi, 0);
   p.connect(midiOrder, 0, midiGateUnpack, 0);
   p.connect(unpackMidi, 0, midiPitchSum, 0);
@@ -575,7 +592,7 @@ function build() {
 
   p.connect(stepGateUnpack, 3, gateSel, 0);
   // gate: inlet 0 = controle (0/1), inlet 1 = mensagem que passa.
-  // RUN liga/desliga o sequenciador interno; o metro é livre.
+  // RUN liga/desliga as notas; o metro segue o transporte do Live.
   p.connect(run, 0, transportGate, 0);
   p.connect(source, 0, seqGate, 0);
   p.connect(gateSel, 0, seqGate, 1);
@@ -650,7 +667,7 @@ module.exports = {
   name: 'M4L Acid 303',
   type: 'instrument',
   width: 650,
-  dependencies: ['src/m4l-acid-clip-runtime.js', 'src/acid-smiley.svg'],
+  dependencies: ['src/m4l-acid-clip-runtime.js', 'src/m4l-internal-player.js', 'src/acid-smiley.svg', 'src/m4l-group-receiver.js'],
   build,
   _internals: { generatePatterns, collInitChunks },
 };
