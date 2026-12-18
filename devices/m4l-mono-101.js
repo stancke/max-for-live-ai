@@ -1,4 +1,5 @@
 'use strict';
+const { connectGeneratorPanel } = require('../src/connect-generator-panel');
 const {PatchBuilder}=require('../src/patch');
 function build(){
  const p=new PatchBuilder({deviceType:'instrument',width:710,title:'M4L Mono 101'});
@@ -40,7 +41,7 @@ function build(){
  const internalParse=p.obj('midiparse',{rect:[1320,170,70,20]});
  const groupReceive=p.obj('receive m4l-generator-group-v1',{inlets:0,outlets:1,outlettype:[''],rect:[1900,20,190,20]});
   const groupDefer=p.obj('deferlow',{rect:[1900,50,65,20]});
-  const groupCheck=p.obj('v8 m4l-group-receiver.js',{inlets:1,outlets:1,outlettype:['bang'],rect:[1900,80,180,20]});
+  const groupCheck=p.obj('v8 m4l-group-receiver.js',{inlets:1,outlets:2,outlettype:['bang','bang'],rect:[1900,80,180,20]});
   p.connect(groupReceive,0,groupDefer,0);p.connect(groupDefer,0,groupCheck,0);p.connect(groupCheck,0,enableInternal,0);
   p.connect(randomize,0,enableInternal,0);p.connect(enableInternal,0,internal,0);
  p.connect(internal,0,internalPrep,0);p.connect(internalPrep,0,internalDefer,0);p.connect(internalDefer,0,leadRuntime,0);
@@ -52,6 +53,7 @@ function build(){
  p.connect(freq,0,saw,0);p.connect(freq,0,pulse,0);p.connect(freq,0,half,0);p.connect(half,0,sub,0);p.connect(width,0,pulse,1);p.connect(wave,0,waveIndex,0);p.connect(waveIndex,0,sel,0);p.connect(saw,0,sel,1);p.connect(pulse,0,sel,2);p.connect(c[4],0,subLevel,0);p.connect(subLevel,0,subGain,1);p.connect(sub,0,subGain,0);p.connect(sel,0,mix,0);p.connect(subGain,0,mix,1);p.connect(mix,0,mixTrim,0);p.connect(mixTrim,0,filter,0);p.connect(c[2],0,depth,0);p.connect(depth,0,envDepth,1);p.connect(filterLine,0,envDepth,0);p.connect(envDepth,0,cutAdd,0);p.connect(c[0],0,cutAdd,1);p.connect(cutAdd,0,filter,1);p.connect(c[1],0,filter,2);p.connect(filter,0,vca,0);p.connect(amp,0,vca,1);p.connect(vca,0,gain,0);p.connect(c[5],0,vol,0);p.connect(vol,0,gain,1);p.connect(gain,0,out,0);p.connect(gain,0,out,1);
  const init=p.message('bang',{rect:[950,50,50,20]}),device=p.thisDevice([950,20,80,20]);p.connect(device,0,init,0);for(const control of [...c,wave,width,leadKey,leadScale,leadBars])p.connect(init,0,control,0);
  const followInit=p.message('outputvalue',{rect:[950,80,80,20]});p.connect(device,0,followInit,0);p.connect(followInit,0,leadFollow,0);p.connect(followInit,0,internal,0);
+ connectGeneratorPanel(p, groupCheck, internal, leadRuntime, clock);
  return p.finish();
 }
 module.exports={slug:'m4l-mono-101',name:'M4L Mono 101',type:'instrument',width:710,dependencies: ['src/m4l-mono-101-lead.js','src/m4l-internal-player.js', 'src/m4l-group-receiver.js'],build};

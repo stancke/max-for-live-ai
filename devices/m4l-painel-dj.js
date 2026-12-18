@@ -35,7 +35,7 @@ function buildPanel() {
   const library = p.obj('v8 m4l-biblioteca-lib.js console', { outlets: 4, rect: [205, 243, 200, 22] });
   const transition = p.obj('v8 m4l-transicao-master.js panel', { outlets: 4, rect: [219, 369, 199, 22] });
   const desk = p.obj('v8 m4l-dj-console.js #0-djwave-a #0-djwave-b ' + pageFile, {
-    outlets: 5, rect: [470, 422, 365, 22],
+    outlets: 6, rect: [470, 422, 365, 22],
   });
   const window = p.obj('thispatcher', { outlets: 2, rect: [674, 478, 77, 22] });
 
@@ -55,7 +55,7 @@ function buildPanel() {
   relay(p, routeUi, 'pageReady', desk, [1045, 460, 81, 22]);
   relay(p, routeUi, 'close', close, [107, 536, 45, 22], 1);
 
-  const libCommands = ['browse', 'selectLine', 'loadA', 'loadB', 'playA', 'playB', 'previous', 'next', 'transitionSelection'];
+  const libCommands = ['browse', 'selectLine', 'loadA', 'loadB', 'playA', 'playB', 'previous', 'next'];
   const routeLib = p.obj('route ' + libCommands.join(' '), { outlets: libCommands.length + 1, rect: [800, 507, 537, 22] });
   p.connect(routeUi, 4, routeLib, 0);
   libCommands.forEach((command, index) => {
@@ -63,29 +63,36 @@ function buildPanel() {
     if (command === 'selectLine') prepend(p, routeLib, index, command, library, rect);
     else relay(p, routeLib, command, library, rect, index);
   });
-  const routeTransition = p.obj('routepass bars mixerSet', { outlets: 3, rect: [799, 541, 139, 22] });
+  const routeTransition = p.obj('routepass mixerSet startTransition transitionClips', { outlets: 4, rect: [799, 541, 257, 22] });
   p.connect(routeLib, libCommands.length, routeTransition, 0);
   p.connect(routeTransition, 0, transition, 0);
   p.connect(routeTransition, 1, transition, 0);
-  p.connect(routeTransition, 2, desk, 0);
+  p.connect(routeTransition, 2, transition, 0);
+  p.connect(routeTransition, 3, desk, 0);
 
   ['libraryTitle', 'libraryStatus', 'transitionStatus'].forEach((selector, index) => {
     const route = p.obj('route set', { outlets: 2, rect: [389, 68 + index * 27, 68, 22] });
     p.connect(index === 2 ? transition : library, index === 1 ? 1 : 0, route, 0);
     prepend(p, route, 0, selector, viewport, [477, 68 + index * 27, 140, 22]);
+    if (index === 2) p.connect(route, 1, viewport, 0);
   });
   const fromLibrary = p.obj('route deckLoaded mixerSync', { outlets: 3, rect: [204, 288, 180, 22] });
   p.connect(library, 2, fromLibrary, 0);
   prepend(p, fromLibrary, 0, 'deckLoaded', desk, [479, 298, 134, 22]);
   prepend(p, fromLibrary, 1, 'context', desk, [479, 328, 125, 22]);
   prepend(p, fromLibrary, 1, 'mixerSync', transition, [219, 331, 126, 22]);
-  p.connect(fromLibrary, 2, transition, 0);
   p.connect(library, 3, viewport, 0);
   const effectBus = p.obj('send m4l-transition-v1', { outlets: 0, rect: [219, 412, 145, 22] });
   p.connect(transition, 1, effectBus, 0);
   prepend(p, transition, 2, 'mix', viewport, [218, 446, 91, 22]);
   p.connect(desk, 0, viewport, 0);
   p.connect(desk, 3, window, 0);
+  const tensionSend = p.obj('send m4l-tension-control-v1', { outlets: 0, rect: [470, 478, 185, 22] });
+  const tensionReceive = p.obj('receive m4l-tension-feedback-v1', { inlets: 0, rect: [470, 362, 205, 22] });
+  const tensionDefer = p.obj('deferlow', { rect: [470, 392, 65, 22] });
+  p.connect(desk, 5, tensionSend, 0);
+  p.connect(tensionReceive, 0, tensionDefer, 0);
+  p.connect(tensionDefer, 0, desk, 0);
 
   ['A', 'B'].forEach((deck, index) => {
     const buffer = p.obj('buffer~ #0-djwave-' + deck.toLowerCase(), {

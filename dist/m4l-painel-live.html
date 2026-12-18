@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel LIVE</title>
+<style>
+:root{color-scheme:dark;font-family:"Segoe UI",sans-serif;color:#f4f3f8;background:#0a0c12;--line:#2a2e3a;--muted:#a7adbd;--accent:#ff8b80}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 15% 0%,#251921 0%,transparent 52%),#0a0c12}
+header{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px clamp(20px,5vw,48px);background:#101119;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:12px;font-weight:650;white-space:nowrap}
+.brand i{display:inline-block;width:15px;height:15px;border:2px solid var(--accent);border-radius:3px;box-shadow:0 0 14px #ff8b8063;transform:rotate(45deg)}
+.scale{font-family:Consolas,monospace;color:#ffb1a9;font-size:14px;text-align:right}
+main{padding:clamp(20px,4vw,42px) clamp(20px,5vw,48px)}
+.heading,.group-head{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(26px,4vw,43px);letter-spacing:-.045em}
+h2{font-size:18px}
+h3{font-size:18px;overflow-wrap:anywhere}
+button{font:inherit;font-weight:600;color:inherit;background:#1b1d27;border:1px solid #363b49;border-radius:9px;padding:9px 13px;cursor:pointer}
+button:hover:enabled{border-color:var(--accent);background:#30202a}
+button:focus-visible{outline:2px solid #ffd0cb;outline-offset:3px}
+button:disabled{opacity:.45;cursor:default}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+.primary{color:#231216;background:var(--accent);border-color:var(--accent)}
+.primary:hover:enabled{color:#231216;background:#ffaca4}
+#feedback{margin:9px 0 20px;min-height:22px;color:var(--muted);font-size:14px}
+.group{margin-bottom:23px}
+.group-head{margin-bottom:10px}
+.tracks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:12px}
+.track{display:grid;align-content:start;gap:14px;min-width:0;padding:16px 17px 17px;border:1px solid var(--line);border-top:2px solid #b95758;border-radius:11px;background:linear-gradient(155deg,#1b1b25,#12141d);box-shadow:0 10px 26px #0003}
+.generator{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;color:#c7ccda;font-size:13px}
+.generator span{overflow-wrap:anywhere}
+.generator button{font-size:14px;color:#ffb4ac}
+.generator-settings{grid-column:1/-1;border-top:1px solid var(--line);padding-top:8px}
+.generator-settings summary{cursor:pointer;color:#d9dbe3;padding:3px 0}
+.parameters{display:grid;gap:10px;margin-top:12px}
+.parameter{display:grid;gap:5px;min-width:0;color:#c7ccda}
+.parameter select{width:100%;min-width:0;padding:6px;border:1px solid #363b49;border-radius:6px;background:#101119;color:#f4f3f8;font:inherit}
+.parameter input{width:100%;margin:0;accent-color:var(--accent)}
+.parameter-caption{display:flex;justify-content:space-between;gap:8px}
+.parameter output{color:#ffb1a9;white-space:nowrap;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><i aria-hidden="true"></i>Painel LIVE</div>
+  <div class="scale" id="scale">Escala do Live</div>
+</header>
+<main>
+  <div class="heading">
+    <h1 id="title">Geradores do grupo</h1>
+    <div class="actions">
+      <button id="refresh" type="button">Atualizar</button>
+      <button id="all" type="button" class="primary" disabled>Gerar grupo</button>
+    </div>
+  </div>
+  <p id="feedback" role="status">Procurando geradores…</p>
+  <div id="groups"></div>
+</main>
+<script>
+'use strict';
+
+const max = window.max;
+const byId = id => document.getElementById(id);
+const send = (name, ...args) => max?.outlet(name, ...args);
+const parameterSections = new Map();
+const parameterControls = new Map();
+const parameterNames = { Style: 'Estilo', Bars: 'Compassos', Comp: 'Compassos', 'Clip Bars': 'Compassos', 'Clip Key': 'Tom', 'Clip Scale': 'Escala', Live: 'Tom Live' };
+const make = (tag, text, className) => {
+  const element = document.createElement(tag);
+  if (text) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+};
+
+function generateButton(text, selector, id, label) {
+  const button = make('button', text);
+  button.type = 'button';
+  button.setAttribute('aria-label', label);
+  button.addEventListener('click', () => send(selector, id));
+  return button;
+}
+
+function showScale(scale) {
+  byId('scale').textContent = scale ? 'Escala da geração · ' + scale : 'Escala do Live';
+}
+
+function settingsFor(device) {
+  const settings = make('details', '', 'generator-settings');
+  const body = make('div', '', 'parameters');
+  parameterSections.set(device, body);
+  settings.append(make('summary', 'Parâmetros'), body);
+  settings.addEventListener('toggle', () => {
+    if (!settings.open) return;
+    if (!body.children.length) body.textContent = 'Lendo controles do Live…';
+    send('readParameters', device);
+  });
+  return settings;
+}
+
+function loadParameters(device, parameters) {
+  const body = parameterSections.get(Number(device));
+  if (!body) return;
+  const fields = parameters.map(parameter => {
+    const field = make('label', '', 'parameter');
+    const name = make('span', parameterNames[parameter.name] || parameter.name);
+    const caption = make('span', '', 'parameter-caption');
+    const output = make('output', '');
+    const menu = parameter.options.length > 0;
+    const input = make(menu ? 'select' : 'input');
+    caption.append(name);
+    if (menu) {
+      parameter.options.forEach((text, index) => input.add(new Option(text, parameter.min + index)));
+    } else {
+      input.type = 'range';
+      input.min = parameter.min;
+      input.max = parameter.max;
+      input.step = 'any';
+      caption.append(output);
+      input.addEventListener('input', () => { output.textContent = Number(input.value).toFixed(2); });
+    }
+    const update = state => {
+      input.value = state.value;
+      input.disabled = !state.enabled;
+      output.textContent = state.display;
+    };
+    update(parameter);
+    input.addEventListener('change', () => send('setParameter', Number(device), parameter.id, Number(input.value)));
+    parameterControls.set(parameter.id, update);
+    field.append(caption, input);
+    return field;
+  });
+  body.replaceChildren(...fields);
+  if (!fields.length) body.textContent = 'Nenhum controle disponível.';
+}
+
+function showState({ group, groupId, scale, scanning, message, generators }) {
+  byId('title').textContent = group ? 'Geradores · ' + group : 'Geradores do grupo';
+  byId('feedback').textContent = scanning ? 'Procurando geradores…' : (message || 'Padrões internos sincronizados ao Play do Live.');
+  byId('all').disabled = scanning || generators.length === 0;
+  showScale(scale);
+  parameterSections.clear();
+  parameterControls.clear();
+  const groups = new Map();
+  for (const row of generators) {
+    if (!groups.has(row.group)) groups.set(row.group, []);
+    groups.get(row.group).push(row);
+  }
+  const sections = [];
+  for (const [id, rows] of groups) {
+    const section = make('section', '', 'group');
+    if (rows[0].groupName && id !== groupId) {
+      const heading = make('div', '', 'group-head');
+      heading.append(make('h2', rows[0].groupName), generateButton('Gerar subgrupo', 'generateGroup', id, 'Gerar subgrupo ' + rows[0].groupName));
+      section.append(heading);
+    }
+    const tracks = make('div', '', 'tracks');
+    const cards = new Map();
+    for (const row of rows) {
+      if (!cards.has(row.track)) {
+        const card = make('article', '', 'track');
+        card.append(make('h3', row.trackName));
+        tracks.append(card);
+        cards.set(row.track, card);
+      }
+      const controls = make('div', '', 'generator');
+      controls.append(make('span', row.name), generateButton('Gerar', 'generateDevice', row.id, 'Gerar ' + row.name + ' em ' + row.trackName), settingsFor(row.id));
+      cards.get(row.track).append(controls);
+    }
+    section.append(tracks);
+    sections.push(section);
+  }
+  byId('groups').replaceChildren(...sections);
+}
+
+byId('refresh').addEventListener('click', () => send('refresh'));
+byId('all').addEventListener('click', () => send('generateGroup', 0));
+if (max) {
+  max.bindInlet('generatorState', data => showState(JSON.parse(data)));
+  max.bindInlet('parameterList', (device, data) => loadParameters(device, JSON.parse(data)));
+  max.bindInlet('parameterChanged', (id, data) => parameterControls.get(Number(id))?.(JSON.parse(data)));
+  max.bindInlet('generatorFeedback', (scale, message) => {
+    showScale(scale);
+    byId('feedback').textContent = message;
+  });
+  send('pageReady');
+}
+</script>
+</body>
+</html>

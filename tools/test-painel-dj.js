@@ -101,7 +101,7 @@ assert.deepEqual(tracks[2].eq, [0, 0, 0, 0]);
 context.mixerSet('A', 'Filtro', 0.01);
 assert.equal(tracks[0].eq[3], 0);
 
-context.job = { inTrack: { id: 10 }, outTrack: { id: 110 } };
+context.job = { inTrack: { id: 10 }, outTrack: { id: 110 }, style: 'criativa' };
 context.mixerSet('A', 'Graves', -1);
 assert.equal(tracks[0].eq[0], -14, 'o EQ continua sob comando da transição');
 context.mixerSet('A', 'Filtro', 0.5);
@@ -186,7 +186,8 @@ const desk = vm.createContext({
   File: class { isopen = false; },
   Task: MaxTask,
   Buffer: MaxBuffer,
-  LiveAPI: class { constructor() { apiCalls++; this.id = 0; } },
+  LiveAPI: class { constructor(path) { apiCalls++; this.id = path === 'this_device' ? 42 : 0; } },
+  post() {},
   outlet: (...message) => messages.push(message),
 });
 vm.runInContext(fs.readFileSync(require.resolve('../src/m4l-dj-console'), 'utf8'), desk);
@@ -206,12 +207,15 @@ desk.bounds(0, 0, 1920, 1080);
 assert.equal(browsers, 1, 'reabrir reutiliza a janela');
 
 desk.waveform('A', 'A.wav', 32000000, 640);
-desk.waveform('B', 'B.wav', 16000000, 320);
+desk.waveform('B', 'B.mp3', 16000000, 320);
 now += 400;
 desk.waveform('A', 'A.wav', 32000000, 640);
-desk.waveform('B', 'B.wav', 16000000, 320);
-const imports = () => messages.filter(message => message[1] === 'import');
+desk.waveform('B', 'B.mp3', 16000000, 320);
+const imports = () => messages.filter(message => ['read', 'import'].includes(message[1]));
 assert.equal(imports().length, 1, 'uma importação de áudio por vez');
+assert.equal(imports()[0][1], 'read', 'usa o leitor nativo para PCM');
+assert(messages.some(message => message[1] === 'name' && message[2] === 'm4l-djwave-42-A'));
+assert(messages.some(message => message[1] === 'sizeinsamps' && message[2] === 16 * 1024 * 1024));
 assert(imports()[0][4] < 640000, 'usa uma prévia parcial para arquivos muito longos');
 assert.equal(imports()[0][5], 1, 'prévia mono');
 desk.waveReady('A');
@@ -220,11 +224,167 @@ advance();
 assert.equal(reads, 32, 'cada tarefa tem um lote limitado');
 while (pending.size) advance();
 assert.equal(reads, 320, 'uma única chamada por ponto de forma de onda');
-desk.waveform('B', 'B.wav', 16000000, 320);
+desk.waveform('B', 'B.mp3', 16000000, 320);
 assert.equal(imports().length, 2, 'libera o segundo deck quando a análise do primeiro acaba');
+assert.equal(imports()[1][1], 'import', 'mantém o importador para áudio comprimido');
 desk.waveReady('B');
 advance();
 desk.consoleClose();
 assert.equal(pending.size, 0, 'fecha e cancela a análise pendente');
 assert.deepEqual(messages.findLast(message => message[0] === 4), [4, 0]);
 console.log('OK: inicialização sob demanda, temporizadores suspensos e prévia de áudio em lotes de 32.');
+
+const layout = require('../src/tension-engine-controls.json');
+const feedback = [];
+function tensionInstance(id) {
+  const events = [];
+  const controls = new Map([['tension_intensity', 75]]);
+  const ctx = vm.createContext({
+    LiveAPI: class { constructor() { this.id = id; } get() { return [1]; } },
+    Task: MaxTask,
+    File: class {
+      isopen = true;
+      eof = 10000;
+      readstring() { return JSON.stringify(layout); }
+      close() {}
+    },
+    patcher: {
+      getnamed(name) {
+        return {
+          valid: controls.has(name),
+          message(type, value) {
+            if (type === 'int') controls.set(name, value);
+            ctx.setting(name.slice(8), controls.get(name));
+          },
+        };
+      },
+    },
+    messnamed: (...args) => feedback.push(args),
+    outlet(index, mode) {
+      events.push([index, mode]);
+      ctx.localMode(index === 0 ? mode : 0);
+    },
+    post() {},
+  });
+  vm.runInContext(fs.readFileSync(require.resolve('../src/m4l-tension-remote'), 'utf8'), ctx);
+  return { ctx, events, controls };
+}
+const a = tensionInstance(101);
+const b = tensionInstance(102);
+a.ctx.setting('intensity', 60);
+for (const instance of [a, b]) {
+  instance.ctx.tensionQuery(42, 101);
+  instance.ctx.tensionQuery(42, 102);
+}
+assert.deepEqual(feedback.filter(event => event[1] === 'tensionState').map(event => event[3]), [101, 102]);
+assert.equal(JSON.parse(feedback[0][4]).values.intensity, 60);
+for (const instance of [a, b]) instance.ctx.tensionPress(42, 101, 3, 7);
+assert.deepEqual(a.events, [[0, 3]]);
+assert.deepEqual(b.events, []);
+a.ctx.progress(34.2);
+assert.deepEqual(feedback.at(-1).slice(1), ['tensionMotion', 42, 101, 3, 34]);
+a.ctx.tensionPress(42, 101, 4, 8);
+a.ctx.tensionRelease(42, 101, 7);
+assert.deepEqual(a.events.at(-1), [0, 4], 'soltura antiga não cancela novo efeito');
+a.ctx.tensionKeep(42, 101, 8);
+advance();
+assert.deepEqual(a.events.at(-1), [1, 4], 'perda do heartbeat desativa a subida');
+b.ctx.tensionSet(42, 102, 'intensity', 91);
+assert.equal(b.controls.get('tension_intensity'), 91);
+assert.equal(a.controls.get('tension_intensity'), 75);
+b.ctx.tensionPress(42, 102, 2, 9);
+b.ctx.tensionDetach(42, 102);
+assert.deepEqual(b.events, [[0, 2], [1, 2]]);
+assert.equal(pending.size, 0);
+
+a.ctx.tensionPress(42, 101, 1, 10, 1);
+a.ctx.tensionRelease(42, 101, 10);
+a.ctx.tensionKeep(42, 101, 10);
+assert.equal(pending.size, 0, 'automático não depende do heartbeat');
+a.ctx.progress(100);
+assert.deepEqual(a.events.at(-1), [0, 1], 'amostra antiga de progresso é descartada');
+a.ctx.progress(35);
+a.ctx.progress(99.99);
+assert.deepEqual(feedback.at(-1).slice(1), ['tensionMotion', 42, 101, 1, 99]);
+a.ctx.tensionDetach(42, 101);
+a.ctx.progress(100);
+assert.deepEqual(a.events.at(-1), [1, 1], 'termina aos 100% mesmo fora da aba');
+a.ctx.tensionQuery(42, 101);
+assert.equal(JSON.parse(feedback.at(-1)[4]).progress, 100);
+assert.equal(JSON.parse(feedback.at(-1)[4]).mode, 0);
+a.ctx.tensionPress(42, 101, 1, 11, 1);
+a.ctx.progress(20);
+a.ctx.tensionPress(42, 101, 1, 12, 1);
+assert.deepEqual(a.events.at(-1), [1, 1], 'segundo toque cancela a subida automática');
+
+const engine = require('../devices/tension-engine').build().patcher;
+const engineBoxes = engine.boxes.map(({ box }) => box);
+const remote = engineBoxes.find(box => box.text === 'v8 m4l-tension-remote.js');
+const receive = engineBoxes.find(box => box.text === 'receive m4l-tension-control-v1');
+assert(remote && receive);
+assert.equal(engineBoxes.filter(box => box.text?.startsWith('prepend setting ')).length, 21);
+assert.equal(engineBoxes.filter(box => box.varname?.startsWith('tension_')).length, 21);
+assert(engine.lines.some(({ patchline }) => patchline.source[0] === remote.id && patchline.source[1] === 1 &&
+  engineBoxes.find(box => box.id === patchline.destination[0]).text === 'if $i1 == $i2 then 0'));
+console.log('OK: Tension Engine isolado por dispositivo, parâmetros, progresso, libertação e timeout.');
+
+const meterLevels = { 11: 0, 12: 0.72 };
+desk.LiveAPI = class {
+  constructor(path) {
+    this.unquotedpath = path;
+    this.id = ({ 'this_device': 42, 'track A': 11, 'track B': 12,
+      'track A group_track': 99, 'track B group_track': 99,
+      'track A devices 0': 101, 'track B devices 0': 102 })[path] || 0;
+  }
+  get(property) {
+    if (property === 'name') return [this.id === 11 ? 'CANAL A' : this.id === 12 ? 'CANAL B' : 'Tension Engine'];
+    if (property === 'is_active') return [1];
+    if (property === 'output_meter_level') return [meterLevels[this.id]];
+    throw Error(property);
+  }
+  getcount(property) { assert.equal(property, 'devices'); return 1; }
+};
+vm.runInContext("opened=true; ready=true; groupId=99; channels={A:new LiveAPI('track A'),B:new LiveAPI('track B')}", desk);
+const priorMessages = messages.length;
+desk.pageMode('tension');
+assert.deepEqual(messages.slice(priorMessages).filter(m => m[0] === 5), [
+  [5, 'tensionQuery', 42, 101], [5, 'tensionQuery', 42, 102],
+]);
+desk.tensionState(42, 101, '{}');
+desk.tensionState(42, 102, '{"automaticSupported":true}');
+desk.tensionPress('A', 1, 8);
+assert.deepEqual(messages.at(-1), [5, 'tensionPress', 42, 101, 1, 8, 0]);
+desk.tensionPress('B', 2, 9, 1);
+assert.deepEqual(messages.at(-1), [5, 'tensionPress', 42, 102, 2, 9, 1]);
+desk.tensionSet('B', 'intensity', 50);
+assert.deepEqual(messages.at(-1), [5, 'tensionSet', 42, 102, 'intensity', 50]);
+desk.tensionMotion(42, 102, 1, 20);
+assert.deepEqual(JSON.parse(messages.at(-1)[2]), { deck: 'B', mode: 1, progress: 20 });
+const beforeMix = messages.length;
+desk.pageMode('mix');
+assert(!messages.slice(beforeMix).some(m => m[1] === 'tensionDetach'));
+vm.runInContext(`
+  makeDeckState = () => ({ connected: true });
+  sdkCache.main = { id: 1, get() { throw Error('VU não deve consultar o master'); } };
+  sdkCache.until = Infinity;
+  sdkCache.volume = { get() { return [0.5]; } };
+  sdkCache.cross = { get() { return [0.5]; } };
+  sdkCache.lastVolume = 0.5;
+`, desk);
+desk.tick();
+const latestLevels = () => JSON.parse(messages.findLast(m => m[1] === 'consoleState')[2]).level;
+assert.deepEqual(latestLevels(), [0, 0.72], 'somente B acende o VU direito');
+meterLevels[11] = 0.65;
+meterLevels[12] = 0;
+desk.tick();
+assert.deepEqual(latestLevels(), [0.65, 0], 'somente A acende o VU esquerdo');
+meterLevels[12] = 0.42;
+desk.tick();
+assert.deepEqual(latestLevels(), [0.65, 0.42], 'os dois decks acendem os VUs independentes');
+desk.tensionPress('B', 5, 10, 1);
+assert.deepEqual(messages.at(-1), [5, 'tensionPress', 42, 102, 5, 10, 1]);
+desk.consoleClose();
+assert(messages.some(m => m.join(' ') === '5 tensionDetach 42 101'));
+assert(messages.some(m => m.join(' ') === '5 tensionDetach 42 102'));
+assert.equal(pending.size, 0);
+console.log('OK: tela do DJ endereça corretamente as duas instâncias.');

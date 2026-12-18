@@ -1,4 +1,5 @@
 'use strict';
+const { connectGeneratorPanel } = require('../src/connect-generator-panel');
 const { PatchBuilder } = require('../src/patch');
 const { styles } = require('../src/m4l-drum-generator-runtime');
 
@@ -35,7 +36,7 @@ function build() {
   const enableInternal=p.message('1',{rect:[850,270,35,20]});
   const groupReceive=p.obj('receive m4l-generator-group-v1',{inlets:0,outlets:1,outlettype:[''],rect:[1900,20,190,20]});
   const groupDefer=p.obj('deferlow',{rect:[1900,50,65,20]});
-  const groupCheck=p.obj('v8 m4l-group-receiver.js',{inlets:1,outlets:1,outlettype:['bang'],rect:[1900,80,180,20]});
+  const groupCheck=p.obj('v8 m4l-group-receiver.js',{inlets:1,outlets:2,outlettype:['bang','bang'],rect:[1900,80,180,20]});
   p.connect(groupReceive,0,groupDefer,0);p.connect(groupDefer,0,groupCheck,0);p.connect(groupCheck,0,enableInternal,0);
   p.connect(randomize,0,enableInternal,0); p.connect(enableInternal,0,internal,0);
   const internalPrep=p.obj('prepend internal',{rect:[850,300,110,20]});
@@ -46,6 +47,7 @@ function build() {
   p.connect(internal,0,internalPrep,0); p.connect(internalPrep,0,internalDefer,0); p.connect(internalDefer,0,js,0);
   p.connect(internal,0,clock,0); p.connect(clock,0,player,0); p.connect(js,1,player,0); p.connect(player,0,output,0);
   p.connect(device,0,pushInternal,0); p.connect(pushInternal,0,internal,0);
+  connectGeneratorPanel(p, groupCheck, internal, js, clock);
   return p.finish();
 }
 module.exports = { slug: 'm4l-drum-generator', name: 'M4L Drum Generator', type: 'midi_effect', width: 360, dependencies: ['src/m4l-drum-generator-runtime.js', 'src/m4l-internal-player.js', 'src/m4l-group-receiver.js'], build };

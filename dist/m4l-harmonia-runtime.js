@@ -61,9 +61,9 @@ function generate(){try{
  }catch(e){status('Falha ao gerar. Veja o Max Console.');post('[Harmonia] '+e+'\n');}}
 if(typeof module!=='undefined') module.exports={makeNotes:makeNotes,scales:scales};
 
-function internal(v) {
+function internal(v, forceLive) {
  if (!Number(v)) { outlet(1, 'stop'); status('Reproducao interna desligada.'); return; }
- try { var pattern=internalPattern(); outlet(1, 'pattern', JSON.stringify(pattern)); status('Interno ligado: use o play do Live.'); }
+ try { var pattern=internalPattern(forceLive); outlet(1, 'pattern', JSON.stringify(pattern)); status('Interno ligado: use o play do Live.'); }
  catch(e) { outlet(1, 'stop'); status('Falha no modo interno. Veja o Max Console.'); post('[Interno] '+e+'\n'); }
 }
-function internalPattern() { var active=followLive?liveScale():{root:root,degrees:scales[mode]}; return {length:16,notes:makeNotes(active.root,mode,Math.random,active.degrees)}; }
+function internalPattern(forceLive) { var active=(forceLive || followLive)?liveScale():{root:root,degrees:scales[mode]}; return {length:16,notes:makeNotes(active.root,mode,Math.random,active.degrees)}; }

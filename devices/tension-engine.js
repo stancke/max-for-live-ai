@@ -5,38 +5,7 @@ const path = require('node:path');
 const { PatchBuilder } = require('../src/patch');
 
 const width = 780;
-const delayTimes = ['1/16', '1/8', '1/8 pont.', '1/4', '1/4 pont.', '1/2'];
-const onOff = ['Off', 'On'];
-const modes = [
-  ['NEBLINA', 'Reverb + delay', [0.42, 0.84, 0.86, 1], [
-    ['Reverb Mix', 'neblina_reverb', 80, [0, 100, 5]],
-    ['Delay Mix', 'neblina_delay', 26, [0, 100, 5]],
-    ['Tempo Delay', 'neblina_tempo', 2, delayTimes],
-    ['Cauda (s)', 'neblina_decay', 16, [1, 20, 0]],
-  ]],
-  ['ESPIRAL', 'Eco filtrado', [0.61, 0.72, 1, 1], [
-    ['Nível Eco', 'espiral_mix', 82, [0, 100, 5]],
-    ['Tempo Eco', 'espiral_tempo', 3, delayTimes],
-    ['Feedback', 'espiral_feedback', 94, [0, 96, 5]],
-    ['Corte Eco', 'espiral_corte', 260, [180, 1600, 3]],
-  ]],
-  ['VÁCUO', 'Passa-altas', [1, 0.75, 0.42, 1], [
-    ['Mix', 'vacuo_mix', 100, [0, 100, 5]],
-    ['Corte Final', 'vacuo_corte', 6400, [500, 10000, 3]],
-  ]],
-  ['TRAVA', 'Stutter', [1, 0.56, 0.54, 1], [
-    ['Mix', 'trava_mix', 100, [0, 100, 5]],
-    ['Divisão Máx.', 'trava_divisao', 4, ['1/4', '1/8', '1/16', '1/32', '1/64']],
-    ['Duração', 'trava_duracao', 58, [25, 100, 5]],
-    ['Reverso', 'trava_reverso', 1, onOff],
-  ]],
-  ['PANE', 'Glitch', [0.85, 0.65, 0.98, 1], [
-    ['Mix', 'pane_mix', 100, [0, 100, 5]],
-    ['Densidade', 'pane_densidade', 100, [0, 100, 5]],
-    ['Cortes', 'pane_cortes', 1, onOff],
-    ['Reverso', 'pane_reverso', 1, onOff],
-  ]],
-];
+const { modes, globals } = require('../src/tension-engine-controls.json');
 
 function embeddedDSP(patch) {
   const code = fs.readFileSync(path.join(__dirname, '../src/tension-engine.genexpr'), 'utf8');
@@ -102,7 +71,7 @@ function numberBox(patch, name, rect, min, max, initial, unitstyle, annotation) 
       valueof: {
         parameter_longname: name,
         parameter_shortname: name,
-        parameter_type: 1,
+        parameter_type: max - min > 255 ? 0 : 1,
         parameter_mmin: min,
         parameter_mmax: max,
         parameter_initial_enable: 1,
@@ -118,6 +87,7 @@ function build() {
   patch.patcher.description = 'Cinco efeitos de tensão para tocar segurando um botão.';
   const dsp = embeddedDSP(patch);
   const settings = [];
+  const remoteControls = [];
 
   function label(text, rect, fontsize, textcolor, justification = 0) {
     return patch.comment(text, {
@@ -154,16 +124,24 @@ function build() {
   label('INTENSIDADE', [393, 8, 98, 15], 10, muted);
   label('CORTE DE GRAVES', [510, 8, 112, 15], 10, muted);
   label('PROGRESSO', [637, 8, 130, 15], 10, muted);
-  const cycles = numberBox(patch, 'Ciclos', [266, 27, 42, 19], 1, 8, 1, 0, 'Duração da subida de 1 a 8 ciclos. Cada ciclo tem 4 compassos.');
+  const cycles = numberBox(patch, globals[0][0], [266, 27, 42, 19], ...globals[0][3].slice(0, 2), globals[0][2], globals[0][3][2], 'Duração da subida de 1 a 8 ciclos. Cada ciclo tem 4 compassos.');
   label('× 4 comp.', [312, 27, 61, 18], 10, muted);
-  const intensity = numberBox(patch, 'Intensidade', [393, 27, 92, 19], 0, 100, 75, 5, 'Intensidade máxima dos cinco efeitos.');
-  const lowCut = numberBox(patch, 'Corte de Graves', [510, 27, 104, 19], 200, 800, 250, 3, 'Passa-altas na saída inteira enquanto um botão estiver pressionado.');
+  const intensity = numberBox(patch, globals[1][0], [393, 27, 92, 19], ...globals[1][3].slice(0, 2), globals[1][2], globals[1][3][2], 'Intensidade máxima dos cinco efeitos.');
+  const lowCut = numberBox(patch, globals[2][0], [510, 27, 104, 19], ...globals[2][3].slice(0, 2), globals[2][2], globals[2][3][2], 'Passa-altas na saída inteira enquanto um botão estiver pressionado.');
+
+  function registerRemote(control, key) {
+    control.varname = 'tension_' + key;
+    remoteControls.push([control, key]);
+  }
+  registerRemote(cycles, 'cycles');
+  registerRemote(intensity, 'intensity');
 
   function bindSetting(control, parameter, x, y) {
     const message = patch.obj(`prepend ${parameter}`, { rect: [x, y, 164, 22] });
     patch.connect(control, 0, message, 0);
     patch.connect(message, 0, dsp, 0);
     settings.push(control);
+    registerRemote(control, parameter);
   }
   bindSetting(lowCut, 'bass_cut', 20, 570);
 
@@ -298,7 +276,30 @@ function build() {
     const names = control.saved_attribute_attributes.valueof;
     return [control.id, [names.parameter_longname, names.parameter_shortname, 0]];
   }));
+
+  const receive = patch.obj('receive m4l-tension-control-v1', { inlets: 0, rect: [1450, 170, 198, 22] });
+  const defer = patch.obj('deferlow', { rect: [1450, 201, 65, 22] });
+  const remote = patch.obj('v8 m4l-tension-remote.js', { outlets: 2, rect: [1450, 232, 172, 22] });
+  patch.connect(receive, 0, defer, 0);
+  patch.connect(defer, 0, remote, 0);
+  patch.connect(remote, 0, modeState, 0);
+  patch.connect(remote, 1, releaseMode, 0);
+  function feedback(control, selector, x, y) {
+    const message = patch.obj('prepend ' + selector, { rect: [x, y, 190, 22] });
+    patch.connect(control, 0, message, 0);
+    patch.connect(message, 0, remote, 0);
+  }
+  feedback(modeState, 'localMode', 1450, 270);
+  const progressDefer = patch.obj('deferlow', { rect: [1450, 300, 65, 22] });
+  patch.connect(percent, 0, progressDefer, 0);
+  feedback(progressDefer, 'progress', 1450, 330);
+  remoteControls.forEach(([control, key], index) => {
+    feedback(control, 'setting ' + key, 1450 + 210 * (index % 3), 370 + 27 * Math.floor(index / 3));
+  });
   return patch.finish();
 }
 
-module.exports = { slug: 'tension-engine', name: 'Tension Engine', type: 'audio_effect', width, build };
+module.exports = {
+  slug: 'tension-engine', name: 'Tension Engine', type: 'audio_effect', width,
+  dependencies: ['src/m4l-tension-remote.js', 'src/tension-engine-controls.json'], build,
+};

@@ -1,6 +1,7 @@
 // Max 9. Executa a transicao em beats do Live, sem editar clipes.
 inlets=1;outlets=typeof jsarguments!=='undefined'&&jsarguments[1]==='panel'?4:2;
 var lengths=[1,2,4,8,16,32],barsIndex=2,job=null;
+var progressPercent=0;
 var eqAliases={LOW:'Graves',GRAVES:'Graves',MID:'Medios',MEDIOS:'Medios',HIGH:'Agudos',HI:'Agudos',AGUDOS:'Agudos',FILTER:'Filtro',FILTRO:'Filtro','FILTRO DJ':'Filtro'};
 var mixerBands=['Agudos','Medios','Graves'];
 var mixerEqKeys=mixerBands.concat('Filtro');
@@ -9,6 +10,10 @@ function status(s){outlet(0,'set',s);post('[Transicao Master] '+s+'\n');}
 function send(){outlet.apply(null,[1].concat(Array.prototype.slice.call(arguments)));}
 function transitionClock(running){if(outlets===4)outlet(3,running?1:0);}
 function clearJob(){job=null;transitionClock(false);}
+function reportProgress(percent){
+ progressPercent=percent;
+ if(outlets===4)outlet(0,'transitionMeter',percent,job?1:0);
+}
 function nameOf(o){var n=o.get('name');return Array.isArray(n)?n.join(' '):String(n);}
 function deckCandidates(groupId){
  var song=new LiveAPI('live_set'),count=Number(song.getcount('tracks')),found={A:[],B:[]};
@@ -45,10 +50,11 @@ function eqParameters(eq,keys){
  }
  return parameters;
 }
-function toolsFor(t){
+function toolsFor(t,usesEq){
  var devices=deckEffects(t),eqs=devices.eqs,fx=devices.fx;
- if(eqs.length!==1||fx.length!==1)throw Error('Instale um DJ EQ Filter e um Transicao Deck em '+nameOf(t)+'.');
- if(Number(eqs[0].get('is_active'))!==1||Number(fx[0].get('is_active'))!==1)throw Error('Ative os efeitos em '+nameOf(t)+'.');
+ if(fx.length!==1||Number(fx[0].get('is_active'))!==1)throw Error('Instale e ative um M4L Transicao Deck em '+nameOf(t)+'.');
+ if(!usesEq)return null;
+ if(eqs.length!==1||Number(eqs[0].get('is_active'))!==1)throw Error('Instale e ative um M4L DJ EQ Filter em '+nameOf(t)+' para a transição criativa.');
  var apis=eqParameters(eqs[0],mixerBands),params={};
  for(var key of mixerBands){
   var api=apis[key],value=api?Number(api.get('value')):NaN;
@@ -58,48 +64,107 @@ function toolsFor(t){
  return params;
 }
 function lastSlot(t){var count=Number(t.getcount('clip_slots'));for(var i=count-1;i>=0;i--){var s=new LiveAPI(t.unquotedpath+' clip_slots '+i);if(s.id&&Number(s.get('has_clip'))===1)return s;}throw Error('Nao ha musica no canal de entrada.');}
-function copySelection(sourceId,track){
- var source=new LiveAPI(null,'id '+sourceId);
- if(!source.id||Number(source.get('has_clip'))!==1)throw Error('A faixa selecionada ficou indisponível.');
- var count=Number(track.getcount('clip_slots'));
- for(var index=0;index<count;index++){
-  var slot=new LiveAPI(track.unquotedpath+' clip_slots '+index);
-  if(!slot.id||Number(slot.get('has_clip'))!==0)continue;
-  source.call('duplicate_clip_to','id '+slot.id);
-  if(Number(slot.get('has_clip'))!==1)throw Error('Não foi possível confirmar a cópia em '+nameOf(track)+'.');
-  return {slot:slot,index:index};
- }
- throw Error(nameOf(track)+' sem slot vazio.');
+function audioAt(track,index){
+ var path=track.unquotedpath+' clip_slots '+index;
+ var slot=new LiveAPI(path);
+ if(!slot.id||Number(slot.get('has_clip'))!==1)return null;
+ var clip=new LiveAPI(path+' clip');
+ return clip.id&&Number(clip.get('is_audio_clip'))===1?{slot:slot,clip:clip,index:index}:null;
+}
+function panelGroup(){
+ if(!mixerGroupId)throw Error('Abra o painel na LIB do grupo dos decks.');
+ return mixerGroupId;
+}
+function transitionClips(request){
+ var direction=request,clips=[],message='';
+ try{
+  var pair=findDecks(panelGroup());
+  if(request==='auto'){
+   var a=current(pair[0]),b=current(pair[1]);
+   if(a===b)throw Error(a?'Pare o deck de entrada.':'Inicie a reprodução em um dos decks.');
+   direction=a?'AB':'BA';
+  }
+  if(direction!=='AB'&&direction!=='BA')throw Error('Escolha a direção da transição.');
+  var target=pair[direction==='AB'?1:0];
+  for(var index=0,count=Number(target.getcount('clip_slots'));index<count;index++){
+   var entry=audioAt(target,index);
+   if(entry)clips.push({index:index,id:Number(entry.clip.id),title:nameOf(entry.clip)});
+  }
+  if(!clips.length)message='Carregue um clipe de áudio no deck '+direction[1]+'.';
+ }catch(e){message=String(e.message||e);}
+ outlet(0,'transitionClips',JSON.stringify({request:request,direction:direction,clips:clips,message:message}));
+ reportProgress(progressPercent);
 }
 function current(t){return Number(t.get('playing_slot_index'))>=0;}
 function setEq(params,values){for(var key of ['Graves','Medios','Agudos'])params[key].api.set('value',Math.max(-70,Math.min(6,values[key])));}
 function original(p){return {Graves:p.Graves.value,Medios:p.Medios.value,Agudos:p.Agudos.value};}
-function restore(){if(!job)return;try{setEq(job.inEQ,original(job.inEQ));setEq(job.outEQ,original(job.outEQ));}catch(e){post('[Transicao] falha ao restaurar EQ: '+e+'\n');}send('reset',Number(job.inTrack.id));send('reset',Number(job.outTrack.id));}
-function selectionError(message){status(job?'Transição em andamento.':message);}
-function generateSelected(groupId,sourceId){generate(Number(groupId),Number(sourceId));}
-function generate(groupId,sourceId){
+function restore(){
+ if(!job)return;
+ if(job.style==='criativa'){
+  try{setEq(job.inEQ,original(job.inEQ));setEq(job.outEQ,original(job.outEQ));}
+  catch(e){post('[Transicao] falha ao restaurar EQ: '+e+'\n');}
+ }
+ send('reset',Number(job.inTrack.id));send('reset',Number(job.outTrack.id));
+}
+function startTransition(direction,index,clipId,barsChoice,style){
+ if((direction!=='AB'&&direction!=='BA')||!Number.isInteger(index)||index<0||!(clipId>0)){
+  status('Escolha um clipe no deck de entrada.');
+  return;
+ }
+ try{generate(panelGroup(),{index:index,id:clipId},direction,barsChoice,style);}
+ catch(e){status(String(e.message||e));}
+}
+function transitionProgress(style,p){
+ if(style==='brusca')return Math.max(0,Math.min(1,(p-0.45)/0.1));
+ if(style==='suave')return p*p*(3-2*p);
+ return p;
+}
+function generate(groupId,selection,direction,barsChoice,style){
  if(job){status('Transicao em andamento.');return;}
  try{
   var song=new LiveAPI('live_set'),pair=findDecks(groupId),a=current(pair[0]),b=current(pair[1]);
-  if(a===b)throw Error(a?'Os dois canais estao tocando.':'Nenhum dos canais esta tocando.');
-  var outTrack=a?pair[0]:pair[1],inTrack=a?pair[1]:pair[0],outEQ=toolsFor(outTrack),inEQ=toolsFor(inTrack);
+  if(direction!==undefined&&direction!=='AB'&&direction!=='BA')throw Error('Escolha A → B ou B → A.');
+  if(style===undefined)style='criativa';
+  if(!['brusca','suave','criativa'].includes(style))throw Error('Escolha um estilo de transição.');
+  var duration=lengths[barsChoice===undefined?barsIndex:barsChoice];
+  if(!Number.isFinite(duration))throw Error('Escolha a quantidade de compassos.');
+  if(a&&b)throw Error('Os dois canais estão tocando. Pare o deck de entrada antes de iniciar a transição.');
+  if(direction==='AB'&&!a)throw Error('Inicie a reprodução no deck A para a transição A → B.');
+  if(direction==='BA'&&!b)throw Error('Inicie a reprodução no deck B para a transição B → A.');
+  if(!a&&!b)throw Error('Nenhum dos canais está tocando.');
+  var outTrack=a?pair[0]:pair[1],inTrack=a?pair[1]:pair[0];
+  var outEQ=toolsFor(outTrack,style==='criativa'),inEQ=toolsFor(inTrack,style==='criativa');
   var numerator=Number(song.get('signature_numerator')),denominator=Number(song.get('signature_denominator'));
   if(!(numerator>0&&denominator>0))throw Error('Compasso do Live indisponivel.');
-  if(sourceId&&Number(inTrack.get('fired_slot_index'))>=0)throw Error('Já há um clipe agendado no canal de entrada.');
-  var incoming=sourceId?copySelection(sourceId,inTrack):{slot:lastSlot(inTrack),index:null};
-  job={song:song,inTrack:inTrack,outTrack:outTrack,inEQ:inEQ,outEQ:outEQ,inIndex:incoming.index,length:lengths[barsIndex]*numerator*4/denominator,phase:'waiting',deadline:Date.now()+30000,lastBeat:null,elapsed:0};
-  setEq(inEQ,{Graves:-70,Medios:Math.max(-70,inEQ.Medios.value-12),Agudos:inEQ.Agudos.value});
-  send('transition',Number(inTrack.id),'in',0);send('transition',Number(outTrack.id),'out',0);
+  if(selection&&Number(inTrack.get('fired_slot_index'))>=0)throw Error('Já há um clipe agendado no canal de entrada.');
+  var incoming={slot:null,index:null};
+  if(selection){
+   if(selection.index<Number(inTrack.getcount('clip_slots')))incoming=audioAt(inTrack,selection.index);
+   if(!incoming?.clip||Number(incoming.clip.id)!==selection.id)throw Error('O clipe mudou no deck de entrada. Atualize a lista.');
+  }else incoming.slot=lastSlot(inTrack);
+  job={song:song,inTrack:inTrack,outTrack:outTrack,inEQ:inEQ,outEQ:outEQ,inIndex:incoming.index,length:duration*numerator*4/denominator,style:style,phase:'waiting',deadline:Date.now()+30000,lastBeat:null,elapsed:0};
+  reportProgress(0);
+  applyTransition(0);
   incoming.slot.call('fire');transitionClock(true);status('Aguardando o início do canal de entrada...');
- }catch(e){if(job){restore();clearJob();}status(String(e.message||e));}
+ }catch(e){if(job){restore();clearJob();reportProgress(0);}status(String(e.message||e));}
+}
+function applyTransition(progress){
+ var p=transitionProgress(job.style,progress),creative=job.style==='criativa';
+ if(creative){
+  var incoming=original(job.inEQ),outgoing=original(job.outEQ);
+  setEq(job.inEQ,{Graves:-70+(incoming.Graves+70)*p,Medios:incoming.Medios-12*(1-p),Agudos:incoming.Agudos});
+  setEq(job.outEQ,{Graves:outgoing.Graves+(-70-outgoing.Graves)*p,Medios:outgoing.Medios-9*p,Agudos:outgoing.Agudos-4*p});
+ }
+ send('transition',Number(job.inTrack.id),'in',p,creative?1:0);
+ send('transition',Number(job.outTrack.id),'out',p,creative?1:0);
 }
 function bang(){
  if(!job)return;
  try{
-  if(job.phase==='finishing'){if(Date.now()<job.finishAt)return;job.outTrack.call('stop_all_clips',0);restore();clearJob();status('Transicao concluida.');return;}
+  if(job.phase==='finishing'){if(Date.now()<job.finishAt)return;job.outTrack.call('stop_all_clips',0);restore();clearJob();reportProgress(100);status('Transição concluída.');return;}
   if(job.phase==='waiting'){
    var playingIndex=Number(job.inTrack.get('playing_slot_index'));
-   if(playingIndex<0){if(Date.now()>job.deadline){restore();clearJob();status('Entrada nao iniciou; parametros restaurados.');}return;}
+   if(playingIndex<0){if(Date.now()>job.deadline){restore();clearJob();reportProgress(0);status('Entrada nao iniciou; parametros restaurados.');}return;}
    if(job.inIndex!==null&&playingIndex!==job.inIndex)throw Error('Outro clipe iniciou no canal de entrada.');
    job.phase='running';job.lastBeat=Number(job.song.get('current_song_time'));if(!isFinite(job.lastBeat))throw Error('Posicao do Live indisponivel.');status('Transicao iniciada.');return;
   }
@@ -108,12 +173,12 @@ function bang(){
   var delta=now-job.lastBeat;
   if(delta<0){var looping=Number(job.song.get('loop'))===1,start=Number(job.song.get('loop_start')),length=Number(job.song.get('loop_length'));if(looping&&job.lastBeat>=start&&now>=start&&job.lastBeat<=start+length&&now<=start+length)delta=(start+length-job.lastBeat)+(now-start);else throw Error('Posicao mudou: transicao cancelada.');}
   if(delta>2)throw Error('Salto no transporte: transicao cancelada.');
-  job.lastBeat=now;job.elapsed+=delta;var p=Math.max(0,Math.min(1,job.elapsed/job.length)),incoming=original(job.inEQ),outgoing=original(job.outEQ);
-  setEq(job.inEQ,{Graves:-70+(incoming.Graves+70)*p,Medios:incoming.Medios-12*(1-p),Agudos:incoming.Agudos});
-  setEq(job.outEQ,{Graves:outgoing.Graves+(-70-outgoing.Graves)*p,Medios:outgoing.Medios-9*p,Agudos:outgoing.Agudos-4*p});
-  send('transition',Number(job.inTrack.id),'in',p);send('transition',Number(job.outTrack.id),'out',p);
+  job.lastBeat=now;job.elapsed+=delta;var p=Math.max(0,Math.min(1,job.elapsed/job.length));
+  applyTransition(p);
+  var percent=Math.floor(p*100);
+  if(percent!==progressPercent)reportProgress(percent);
   if(p>=1){job.phase='finishing';job.finishAt=Date.now()+100;}
- }catch(e){restore();clearJob();status(String(e.message||e));}
+ }catch(e){restore();clearJob();reportProgress(0);status(String(e.message||e));}
 }
 
 var mixerKeys=mixerEqKeys.concat('Volume');
@@ -129,7 +194,7 @@ function mixerMessage(deck,key,message,value){
 }
 
 function transitionOwnsEq(track,key){
- return job&&mixerBands.indexOf(key)>=0&&
+ return job&&job.style==='criativa'&&mixerBands.indexOf(key)>=0&&
   (Number(track.id)===Number(job.inTrack.id)||Number(track.id)===Number(job.outTrack.id));
 }
 

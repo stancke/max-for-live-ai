@@ -1,5 +1,5 @@
 inlets = 1;
-outlets = 5;
+outlets = 6;
 
 const decks = ['A', 'B'];
 const loaded = { A: null, B: null };
@@ -22,6 +22,9 @@ let viewAttempt = 0;
 let visiblePage = 'mix';
 let screen = null;
 let lastError = '';
+const tension = { A: {}, B: {} };
+let tensionPanel = 0;
+let tensionTask = null;
 
 function send(key, value) {
   outlet(0, key, JSON.stringify(value));
@@ -69,6 +72,7 @@ function context(id) {
   }
   sdkCache.until = 0;
   cueReturn = returns.length === 1 ? returns[0] : -1;
+  if (tensionVisible() && decks.some(deck => channels[deck]?.id !== previousChannels[deck]?.id)) tensionRefresh();
 }
 
 function channelFor(deck) {
@@ -177,6 +181,11 @@ function makeDeckState(deck, tempo, now) {
         warped: !audio || number(clip, 'warping') === 1, looping: number(clip, 'looping') === 1,
         key: taggedKey ? taggedKey[0].trim().replace('[', '').toUpperCase() : '',
       });
+      const slotMatch = /(?:^| )clip_slots (\d+)$/.exec(slot.unquotedpath);
+      if (audio && slotMatch) {
+        cache.info.clipId = Number(clip.id);
+        cache.info.slotIndex = Number(slotMatch[1]);
+      }
     }
   }
   if (!cache.clip?.id) { waveform(deck, ''); return cache.info; }
@@ -189,6 +198,11 @@ function makeDeckState(deck, tempo, now) {
       position / (cache.duration || 1), 0, 1),
     remaining: Math.max(0, cache.end - position) * (cache.info.warped ? 60 / tempo : 1),
   });
+}
+
+function deckMeter(deck) {
+  const channel = channels[deck];
+  return channel?.id ? clamp(number(channel, 'output_meter_level') || 0, 0, 1) : 0;
 }
 
 function tick() {
@@ -215,7 +229,7 @@ function tick() {
     }
     const state = {
       A: makeDeckState('A', sdkCache.tempo, now), B: makeDeckState('B', sdkCache.tempo, now), linked: sdkCache.linked,
-      level: [number(main, 'output_meter_left'), number(main, 'output_meter_right')],
+      level: decks.map(deckMeter),
       master: sdkCache.volumeSpan ? (volume - sdkCache.volumeMin) / sdkCache.volumeSpan : 0,
       volumeText: sdkCache.volumeText,
       cross: sdkCache.crossSpan ? (number(sdkCache.cross, 'value') - sdkCache.crossMin) / sdkCache.crossSpan : 0,
@@ -239,10 +253,95 @@ function crossLinked() {
 }
 
 function pageMode(page) {
+  const wasTensionVisible = tensionVisible();
   visiblePage = page;
+  if (wasTensionVisible && !tensionVisible()) tensionDisconnect();
+  if (tensionVisible() && (!wasTensionVisible || !decks.some(deck => tension[deck].id))) tensionRefresh();
   if (page === 'mix') { lastState = ''; tick(); }
   if (page === 'settings') send('routing', { linked: crossLinked(), cueReady: cueReturn >= 0 });
 }
+
+function tensionVisible() { return visiblePage === 'mix' || visiblePage === 'tension'; }
+
+function tensionDisconnect() {
+  if (tensionTask) { tensionTask.cancel(); tensionTask.freepeer(); tensionTask = null; }
+  for (const deck of decks) {
+    if (tension[deck].id) outlet(5, 'tensionDetach', tensionPanel, tension[deck].id);
+    tension[deck] = {};
+  }
+}
+
+function tensionRefresh() {
+  if (!opened || !ready || !tensionVisible()) return;
+  tensionDisconnect();
+  tensionPanel = Number(new LiveAPI('this_device').id);
+  for (const deck of decks) {
+    try {
+      const channel = channelFor(deck);
+      const devices = [];
+      for (let index = 0, count = channel.getcount('devices'); index < count; index++) {
+        const device = getPath(channel, 'devices ' + index);
+        if (device.id && text(device, 'name').trim() === 'Tension Engine') devices.push(device);
+      }
+      if (devices.length !== 1) throw Error(devices.length ? 'Mantenha um único Tension Engine neste canal.' : 'Instale Tension Engine neste canal.');
+      if (number(devices[0], 'is_active') !== 1) throw Error('Ative o Tension Engine neste canal.');
+      const id = Number(devices[0].id);
+      tension[deck] = { id, ready: false };
+      send('tensionDeck', { deck, message: 'Conectando…' });
+      outlet(5, 'tensionQuery', tensionPanel, id);
+    } catch (error) {
+      send('tensionDeck', { deck, message: String(error.message || error) });
+    }
+  }
+  tensionTask = new Task(() => {
+    tensionTask.freepeer();
+    tensionTask = null;
+    for (const deck of decks) {
+      if (tension[deck].id && !tension[deck].ready) send('tensionDeck', { deck, message: 'Recarregue o Tension Engine atualizado neste canal.' });
+    }
+  });
+  tensionTask.schedule(900);
+}
+
+function tensionDeckFor(panel, id) {
+  if (!opened || !tensionVisible() || panel !== tensionPanel) return null;
+  return decks.find(deck => tension[deck].id === id);
+}
+
+function tensionState(panel, id, data) {
+  const deck = tensionDeckFor(panel, id);
+  if (!deck) return;
+  const state = JSON.parse(data);
+  tension[deck].ready = true;
+  tension[deck].automaticSupported = state.automaticSupported;
+  send('tensionDeck', { deck, ...state });
+}
+
+function tensionValue(panel, id, key, value) {
+  const deck = tensionDeckFor(panel, id);
+  if (deck) send('tensionParameter', { deck, key, value });
+}
+
+function tensionMotion(panel, id, mode, progress) {
+  const deck = tensionDeckFor(panel, id);
+  if (deck) send('tensionProgress', { deck, mode, progress });
+}
+
+function tensionCommand(deck, selector, ...args) {
+  const target = tension[deck];
+  if (opened && tensionVisible() && target?.ready) outlet(5, selector, tensionPanel, target.id, ...args);
+}
+
+function tensionPress(deck, mode, token, automatic = 0) {
+  if (automatic && tension[deck]?.ready && !tension[deck].automaticSupported) {
+    outlet(0, 'notice', 'Recarregue o Tension Engine atualizado do canal ' + deck + ' para usar o modo automático.');
+    return;
+  }
+  tensionCommand(deck, 'tensionPress', mode, token, automatic);
+}
+function tensionKeep(deck, token) { tensionCommand(deck, 'tensionKeep', token); }
+function tensionRelease(deck, token) { tensionCommand(deck, 'tensionRelease', token); }
+function tensionSet(deck, key, value) { tensionCommand(deck, 'tensionSet', key, value); }
 
 function deckAction(deck, command, amount) {
   action(() => {
@@ -336,23 +435,35 @@ function waveform(deck, path, frames, duration) {
     wave.loading = false;
     wave.busy = false;
     if (wave.request === path) {
-      wave.peaks = [];
-      send('waveData', { deck, peaks: [] });
+      waveUnavailable(deck, 'tempo limite ao ler o áudio');
     }
   }
   if (!path || wave.request === path || Date.now() - wave.changed < 350 ||
       decks.some(name => waves[name].busy)) return;
   wave.request = path;
-  if (!(frames > 1 && Number.isFinite(duration) && duration > 0)) {
-    wave.peaks = [];
-    send('waveData', { deck, peaks: [] });
+  if (!(Number.isFinite(frames) && frames > 1 && Number.isFinite(duration) && duration > 0)) {
+    waveUnavailable(deck, 'duração ou taxa de amostragem indisponível');
     return;
+  }
+  const port = decks.indexOf(deck) + 1;
+  if (!wave.bufferName) {
+    const deviceId = Number(new LiveAPI('this_device').id);
+    wave.bufferName = deviceId > 0 ? 'm4l-djwave-' + deviceId + '-' + deck : bufferNames[deck];
+    if (deviceId > 0) outlet(port, 'name', wave.bufferName);
   }
   wave.busy = wave.loading = true;
   wave.started = Date.now();
   wave.coverage = Math.min(1, maxWaveFrames / frames);
-  // One mono buffer at a time, with an explicit duration.
-  outlet(deck === 'A' ? 1 : 2, 'import', path, 0, Math.ceil(duration * wave.coverage * 1000), 1);
+  // Native PCM loading uses a bounded mono buffer. The media importer handles other formats.
+  const nativeFile = /\.(wav|wave|aif|aiff|aifc)$/i.test(path);
+  if (nativeFile) outlet(port, 'sizeinsamps', Math.min(frames, maxWaveFrames), 1);
+  outlet(port, nativeFile ? 'read' : 'import', path, 0, Math.ceil(duration * wave.coverage * 1000), 1);
+}
+
+function waveUnavailable(deck, reason) {
+  waves[deck].peaks = [];
+  send('waveData', { deck, peaks: [] });
+  post('[Painel DJ] Deck ' + deck + ': ' + reason + '\n');
 }
 
 function waveReady(deck) {
@@ -362,7 +473,15 @@ function waveReady(deck) {
     return;
   }
   wave.loading = false;
-  const buffer = new Buffer(bufferNames[deck]);
+  let buffer;
+  try {
+    buffer = new Buffer(wave.bufferName);
+  } catch (error) {
+    wave.busy = false;
+    outlet(deck === 'A' ? 1 : 2, 'sizeinsamps', 1);
+    waveUnavailable(deck, String(error.message || error));
+    return;
+  }
   const frames = buffer.framecount();
   const count = Math.min(frames, 320);
   const peaks = [];
@@ -370,14 +489,16 @@ function waveReady(deck) {
   const task = new Task(readPeaks);
   wave.cancel = () => finish(false);
 
-  function finish(publish) {
+  function finish(publish, error) {
     task.cancel();
     task.freepeer();
     wave.cancel = null;
     wave.busy = false;
     try { buffer.freepeer(); }
     finally { outlet(deck === 'A' ? 1 : 2, 'sizeinsamps', 1); }
-    if (publish) {
+    if (error) {
+      waveUnavailable(deck, error);
+    } else if (publish) {
       wave.peaks = peaks;
       send('waveData', { deck, peaks, coverage: wave.coverage });
     } else {
@@ -387,7 +508,7 @@ function waveReady(deck) {
 
   function readPeaks() {
     if (!opened || visiblePage !== 'mix' || request !== wave.path) { finish(false); return; }
-    if (frames < 2 || !buffer.channelcount()) { finish(true); return; }
+    if (frames < 2 || !buffer.channelcount()) { finish(true, 'buffer de áudio vazio'); return; }
     const end = Math.min(peaks.length + 32, count);
     try {
       while (peaks.length < end) {
@@ -405,7 +526,7 @@ function waveReady(deck) {
       else task.schedule(12);
     } catch (error) {
       peaks.length = 0;
-      finish(true);
+      finish(true, String(error.message || error));
     }
   }
   task.schedule(12);
@@ -420,6 +541,7 @@ function pageReady() {
     if (peaks) send('waveData', { deck, peaks, coverage: waves[deck].coverage });
   }
   outlet(4, 1);
+  if (groupId && tensionVisible() && !decks.some(deck => tension[deck].id)) tensionRefresh();
 }
 
 function readView(filename) {
@@ -440,6 +562,7 @@ function bounds(left, top, right, bottom) {
   if (ready) {
     lastState = '';
     outlet(4, 1);
+    if (groupId && tensionVisible() && !decks.some(deck => tension[deck].id)) tensionRefresh();
   } else if (!viewTask && !view) {
     viewTask = new Task(createView);
     viewTask.schedule(70);
@@ -485,6 +608,7 @@ function sizeWindow(fraction) {
 function fitWindow() { sizeWindow(1); }
 function compactWindow() { sizeWindow(0.68); }
 function consoleClose() {
+  tensionDisconnect();
   opened = false;
   lastState = '';
   outlet(4, 0);

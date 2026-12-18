@@ -1,4 +1,5 @@
 'use strict';
+const { connectGeneratorPanel } = require('../src/connect-generator-panel');
 
 /**
  * M4L Acid 303 — Instrument.
@@ -362,7 +363,7 @@ function build() {
   const midiSource = p.message('0', { rect: [1800, 20, 35, 20] });
   const groupReceive=p.obj('receive m4l-generator-group-v1',{inlets:0,outlets:1,outlettype:[''],rect:[1900,20,190,20]});
   const groupDefer=p.obj('deferlow',{rect:[1900,50,65,20]});
-  const groupCheck=p.obj('v8 m4l-group-receiver.js',{inlets:1,outlets:1,outlettype:['bang'],rect:[1900,80,180,20]});
+  const groupCheck=p.obj('v8 m4l-group-receiver.js',{inlets:1,outlets:2,outlettype:['bang','bang'],rect:[1900,80,180,20]});
   p.connect(groupReceive,0,groupDefer,0);p.connect(groupDefer,0,groupCheck,0);p.connect(groupCheck,0,enableInternal,0);
   p.connect(randomize, 0, enableInternal, 0); p.connect(enableInternal, 0, internal, 0);
   p.connect(internal, 0, internalPrep, 0); p.connect(internalPrep, 0, internalDefer, 0); p.connect(internalDefer, 0, clipJs, 0);
@@ -659,6 +660,7 @@ function build() {
   p.connect(outGain, 0, output, 0);
   p.connect(outGain, 0, output, 1);
 
+  connectGeneratorPanel(p, groupCheck, internal, clipJs, internalClock, internalOn);
   return p.finish();
 }
 

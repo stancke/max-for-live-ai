@@ -67,9 +67,9 @@ function generate(){
 }
 if(typeof module!=='undefined')module.exports={makeNotes:makeNotes,scales:scales,lengths:lengths,styleNames:styleNames};
 
-function internal(v) {
+function internal(v, forceLive) {
  if (!Number(v)) { outlet(1, 'stop'); status('Reproducao interna desligada.'); return; }
- try { var pattern=internalPattern(); outlet(1, 'pattern', JSON.stringify(pattern)); status('Interno ligado: use o play do Live.'); }
+ try { var pattern=internalPattern(forceLive); outlet(1, 'pattern', JSON.stringify(pattern)); status('Interno ligado: use o play do Live.'); }
  catch(e) { outlet(1, 'stop'); status('Falha no modo interno. Veja o Max Console.'); post('[Interno] '+e+'\n'); }
 }
-function internalPattern() { var active=followLive?liveScale():{root:selectedKey,degrees:scales[selectedScale]}; var count=lengths[selectedBars]; return {length:count*4,notes:makeNotes(selectedStyle,active.root,active.degrees,count,Math.random)}; }
+function internalPattern(forceLive) { var active=(forceLive || followLive)?liveScale():{root:selectedKey,degrees:scales[selectedScale]}; var count=lengths[selectedBars]; return {length:count*4,notes:makeNotes(selectedStyle,active.root,active.degrees,count,Math.random)}; }

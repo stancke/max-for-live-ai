@@ -87,13 +87,3 @@ function mixerContext(){
  try{groupId=Number(libraryGroup().group.id);}catch(e){}
  outlet(2,'mixerSync',groupId);
 }
-function transitionSelection(){
- try{
-  var s=state();
-  show(s);
-  if(!s.hasClip)throw Error('Selecione uma faixa da biblioteca.');
-  outlet(2,'generateSelected',Number(s.group.id),Number(s.slot.id));
- }catch(e){
-  outlet(2,'selectionError',String(e.message||e));
- }
-}
