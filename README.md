@@ -35,6 +35,12 @@ Depois, abra no Ableton Live o arquivo `.amxd` que o agente entregar.
 
 ## Experimente os devices prontos
 
+### Projeto DJ + LIVE para baixar
+
+[Baixar Triade - Live ACT IA (ZIP)](https://github.com/stancke/max-for-live-ai/raw/refs/heads/main/downloads/Triade-Live-ACT-IA.zip)
+
+Extraia o ZIP inteiro e abra o Set `Triade - Live ACT IA.als`. O projeto reúne o Painel DJ, o Painel LIVE, os geradores de instrumentos e o Tension Engine, com seus arquivos de runtime. Foi salvo no Ableton Live 12.4.3 Suite com Max 9 e utiliza o Pack **Drum Machines** e a Core Library do Live. Instale o Pack pelo navegador do Live para usar o Kit-909 Classic.
+
 A pasta [dist](dist/) reúne os exemplos para quem quiser experimentá-los no Live. Escolha um device, baixe o respectivo arquivo `.amxd` e arraste-o para a faixa indicada. Se ele vier com um arquivo `.js` ou outro recurso, mantenha esses arquivos juntos.
 
 | Quero experimentar… | Device | Onde colocar |
